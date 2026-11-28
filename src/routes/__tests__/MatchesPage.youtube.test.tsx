@@ -87,17 +87,12 @@ beforeEach(async () => {
     },
   ];
   rpcMock.mockReset();
-  rpcMock.mockResolvedValue({
-    data: [
-      {
-        match_id: MATCH_WITH_STREAM,
-        broadcast_id: 'ytMatch1234',
-        youtube_url: 'https://www.youtube.com/watch?v=ytMatch1234',
-        status: 'ready',
-      },
-    ],
-    error: null,
-  });
+  // spec-match-list-youtube-stream-badge: the list reads public_match_youtube_stream_states.
+  rpcMock.mockImplementation(async (fn: string) =>
+    fn === 'public_match_youtube_stream_states'
+      ? { data: [{ match_id: MATCH_WITH_STREAM, started: false, ended: false }], error: null }
+      : { data: null, error: { message: `unexpected rpc ${fn}` } },
+  );
 });
 
 afterEach(() => {
@@ -128,6 +123,7 @@ describe('TEST-005 (Spec-AC-03): MatchesPage YouTube card indicator', () => {
     const withoutStreamRow = document.getElementById(`match-item-${MATCH_WITHOUT_STREAM}`)!;
     expect(within(withStreamRow).getByTestId('fh-matchcard-youtube')).toBeDefined();
     expect(within(withoutStreamRow).queryByTestId('fh-matchcard-youtube')).toBeNull();
+    expect(within(withStreamRow).getByTestId('fh-matchcard-youtube').getAttribute('data-state')).toBe('planned');
   });
 
   it('hides all card indicators and skips RPC in production without opt-in flag', () => {

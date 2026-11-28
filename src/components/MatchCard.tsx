@@ -1,5 +1,5 @@
 import { MatchCard as UIMatchCard } from '@fh/ui';
-import { isMatchGenuinelyLive } from '@fh/schema';
+import { isMatchGenuinelyLive, deriveMatchStreamBadge, type MatchStreamFacts } from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
 import { resolveDisplayTeamNames } from '../lib/teamNames';
 import { completedFanScore, isFanSingleTeam } from '../lib/matchResult';
@@ -72,6 +72,7 @@ export function MatchCard({
   onClick,
   compact = false,
   hasYoutubeStream = false,
+  streamFacts,
 }: {
   match: MatchCardData;
   isStarred: boolean;
@@ -81,6 +82,11 @@ export function MatchCard({
   compact?: boolean;
   /** Whether this match has an eligible current YouTube stream (test-gated). */
   hasYoutubeStream?: boolean;
+  /**
+   * spec-match-list-youtube-stream-badge D6 — the match's public YouTube stream facts (lists);
+   * takes precedence over `hasYoutubeStream`.
+   */
+  streamFacts?: MatchStreamFacts;
 }): JSX.Element {
   // Derive genuine liveness the SAME way OM does (shared @fh/schema derivation):
   // the Supabase→Convex mirror only writes `in_progress` — never `live` — so a
@@ -119,6 +125,13 @@ export function MatchCard({
 
   const { home: homeName, away: awayName } = resolveDisplayTeamNames(match);
 
+  // spec-match-list-youtube-stream-badge D1: awaiting closure counts as finished.
+  const streamState = deriveMatchStreamBadge(
+    streamFacts,
+    liveness ? 'live' : match.status === 'completed' || isAwaitingClosure ? 'finished' : 'scheduled',
+  );
+  const youtubeStream = streamState ? { state: streamState, label: t(`fanYoutube.badge.${streamState}`) } : null;
+
   return (
     <UIMatchCard
       home={{
@@ -146,6 +159,7 @@ export function MatchCard({
       compact={compact}
       singleTeam={isFanSingleTeam(match)}
       hasYoutubeStream={hasYoutubeStream}
+      youtubeStream={youtubeStream}
       youtubeStreamLabel={t('fanYoutube.cardIndicatorLabel')}
       playedLabel={t('matchResult.played')}
       shootoutLabel={t('matchResult.shootoutShort')}

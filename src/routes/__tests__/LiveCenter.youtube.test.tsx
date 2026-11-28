@@ -51,17 +51,12 @@ beforeEach(async () => {
     },
   ];
   rpcMock.mockReset();
-  rpcMock.mockResolvedValue({
-    data: [
-      {
-        match_id: LIVE_WITH_STREAM,
-        broadcast_id: 'liveBc12345',
-        youtube_url: 'https://www.youtube.com/watch?v=liveBc12345',
-        status: 'live',
-      },
-    ],
-    error: null,
-  });
+  // spec-match-list-youtube-stream-badge: the list reads public_match_youtube_stream_states.
+  rpcMock.mockImplementation(async (fn: string) =>
+    fn === 'public_match_youtube_stream_states'
+      ? { data: [{ match_id: LIVE_WITH_STREAM, started: true, ended: false }], error: null }
+      : { data: null, error: { message: `unexpected rpc ${fn}` } },
+  );
 });
 
 afterEach(() => {
@@ -87,6 +82,7 @@ describe('TEST-005 (Spec-AC-03): LiveCenter YouTube card indicator', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('fh-matchcard-youtube')).toHaveLength(1);
     });
+    expect(screen.getByTestId('fh-matchcard-youtube').getAttribute('data-state')).toBe('live');
   });
 
   it('hides indicators and skips RPC in production without opt-in flag', () => {
