@@ -33,6 +33,8 @@ vi.mock('@fh/ui', () => ({
   MatchCardSkeleton: () => <div data-testid="skel" />,
   FhIcon: () => null,
   focusRing: () => ({}),
+  // spec-match-list-youtube-stream-badge: the live list's stream read (no badge here).
+  useMatchStreamFacts: () => new Map(),
 }));
 vi.mock('../../components/MatchCard', () => ({
   MatchCard: ({ match }: any) => <div data-testid="card">{match.supabaseId}</div>,

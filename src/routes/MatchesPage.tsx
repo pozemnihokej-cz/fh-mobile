@@ -29,7 +29,7 @@ import { AsyncBoundary } from '../components/AsyncBoundary';
 import { useTenantContext } from './TenantContext';
 import { useFanPreferences } from '../lib/useFanPreferences';
 import { useNearestVenue } from '../hooks/useNearestVenue';
-import { useMatchYoutubeStreams } from '../hooks/useMatchYoutubeStreams';
+import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
 import { fanMatchFilterFacts } from '../lib/matchListFilters';
 import {
   MATCH_LIST_DEEP_LINK_PARAMS,
@@ -363,11 +363,9 @@ export default function MatchesPage(): JSX.Element {
     };
   }, [filteredMatches, daysBack, daysForward]);
 
-  const visibleMatchIds = useMemo(
-    () => timeline.days.flatMap((day) => day.items.map((m) => m.supabaseId)),
-    [timeline.days],
-  );
-  const youtubeStreams = useMatchYoutubeStreams(tenantId, visibleMatchIds);
+  // spec-match-list-youtube-stream-badge D4/D6: one batched stream read for the cards on screen.
+  const visibleMatches = useMemo(() => timeline.days.flatMap((day) => day.items), [timeline.days]);
+  const streamFacts = useMatchStreamBadges(tenantId, visibleMatches);
 
   /**
    * One step further into the past. While the fetched window still holds an
@@ -921,7 +919,7 @@ export default function MatchesPage(): JSX.Element {
                       <MatchCard
                         match={m}
                         compact
-                        hasYoutubeStream={youtubeStreams.has(m.supabaseId)}
+                        streamFacts={streamFacts.get(m.supabaseId)}
                         isStarred={isMatchSaved(m.supabaseId)}
                         onToggleStar={(e) => {
                           e.stopPropagation();

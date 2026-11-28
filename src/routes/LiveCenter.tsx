@@ -13,7 +13,7 @@ import { MatchCard, type MatchCardData } from '../components/MatchCard';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { useTenantContext } from './TenantContext';
 import { useFanPreferences } from '../lib/useFanPreferences';
-import { useMatchYoutubeStreams } from '../hooks/useMatchYoutubeStreams';
+import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
 
 function startOfDay(ts: number): number {
   const d = new Date(ts);
@@ -73,8 +73,8 @@ export default function LiveCenter(): JSX.Element {
       .sort((a, b) => b.date - a.date);
   }, [matches]);
 
-  const liveMatchIds = useMemo(() => live.map((m) => m.supabaseId), [live]);
-  const youtubeStreams = useMatchYoutubeStreams(tenantId, liveMatchIds);
+  // spec-match-list-youtube-stream-badge D6: one batched stream read for the live cards.
+  const streamFacts = useMatchStreamBadges(tenantId, live);
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'transparent', color: 'common.white', pb: 12 }}>
@@ -129,7 +129,7 @@ export default function LiveCenter(): JSX.Element {
               <MatchCard
                 key={m._id}
                 match={m}
-                hasYoutubeStream={youtubeStreams.has(m.supabaseId)}
+                streamFacts={streamFacts.get(m.supabaseId)}
                 isStarred={isMatchSaved(m.supabaseId)}
                 onToggleStar={(e) => {
                   e.stopPropagation();
