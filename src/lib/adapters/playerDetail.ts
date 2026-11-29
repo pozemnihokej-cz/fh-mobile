@@ -1,6 +1,7 @@
 import { isSingleTeamMatch } from '@fh/schema';
 import { unwrap, type SupabaseLike } from './supabaseRead';
 import { toImageUrl } from '../runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 
 /**
  * PRD-055 Phase 2 — PlayerDetail adapter.
@@ -104,7 +105,7 @@ export function toPlayerIdentity(row: PersonPublicRow): PlayerIdentity {
     position: row.position || null,
     jersey: row.jersey_number != null ? String(row.jersey_number) : null,
     isCaptain: Boolean(row.is_captain),
-    photoUrl: toImageUrl(row.photo_detail_url || row.photo_url || null), // CHANGE-194 Bug 1
+    photoUrl: toImageUrl(row.photo_detail_url || row.photo_url || null, IMAGE_SIZE.photo), // CHANGE-194 Bug 1
   };
 }
 

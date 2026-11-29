@@ -46,6 +46,7 @@ vi.mock('@fh/ui', async () => {
   const timeline = await import('../../../../../packages/ui/src/match/hooks/useTimeline');
   const bursts = await import('../../../../../packages/ui/src/match/hooks/useTimelineEventBursts');
   return {
+    ...(await import('../../__tests__/fhUiImage')),
     MatchScoreboard: (props: any) => {
       fx.scoreboard = props;
       return <div data-testid="scoreboard" />;

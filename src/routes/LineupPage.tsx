@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
-import { Box, Container, Typography, Stack, Button, Chip, Avatar, alpha, useTheme } from '@mui/material';
-import { StickyGlassHeader, EmptyState, FhIcon, typeScale, focusRing } from '@fh/ui';
+import { Box, Container, Typography, Stack, Button, Chip, alpha, useTheme } from '@mui/material';
+import { StorageAvatar as Avatar, StickyGlassHeader, EmptyState, FhIcon, typeScale, focusRing } from '@fh/ui';
 import { useTranslation } from '@fh/i18n';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { FanListSkeleton } from '../components/FanListSkeleton';
@@ -11,6 +11,7 @@ import { useAsyncData } from '../lib/useAsyncData';
 import { supabase } from '../lib/supabase';
 import { fetchLineup, isGuestSide, type LineupPlayer } from '../lib/adapters/lineup';
 import { toImageUrl } from '../lib/runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 import { formatPositionCz } from '../lib/playerUtils';
 import { PlayerDetailModal } from '../components/PlayerDetailModal';
 import { useTenantContext } from './TenantContext';
@@ -54,7 +55,7 @@ export default function LineupPage(): JSX.Element {
 
   const renderPlayer = (p: LineupPlayer): JSX.Element => {
     const positionLabel = formatPositionCz(p.position, p.isCoach);
-    const imageUrl = toImageUrl(p.image);
+    const imageUrl = toImageUrl(p.image, IMAGE_SIZE.photo);
     const isGuest = isGuestSide(p.side);
     const accent = isGuest ? theme.palette.info.main : theme.palette.primary.main;
 

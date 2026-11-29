@@ -10,7 +10,6 @@ import {
   Button,
   Snackbar,
   Stack,
-  Avatar,
   IconButton,
   Link,
   useTheme,
@@ -29,9 +28,11 @@ import {
   useTimelineEventBursts,
   typeScale,
   focusRing,
+  StorageAvatar as Avatar,
 } from '@fh/ui';
 import { isMatchGenuinelyLive } from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 import { supabase } from '../lib/supabase';
 import { useAsyncData } from '../lib/useAsyncData';
 import {
@@ -258,7 +259,7 @@ export function MatchDetailView({
   ];
 
   const renderRefereeRow = (r: LineupPlayer): JSX.Element => {
-    const refereeImage = toImageUrl(r.image);
+    const refereeImage = toImageUrl(r.image, IMAGE_SIZE.photo);
     return (
       <Box
         key={r.id || r.name}
@@ -328,7 +329,7 @@ export function MatchDetailView({
 
   const renderPlayerRow = (p: LineupPlayer): JSX.Element => {
     const positionLabel = formatPositionCz(p.position, p.isCoach);
-    const imageUrl = toImageUrl(p.image);
+    const imageUrl = toImageUrl(p.image, IMAGE_SIZE.photo);
     const isGuest = isGuestSide(p.side);
     const accent = isGuest ? theme.palette.info.main : theme.palette.primary.main;
 
@@ -511,8 +512,8 @@ export function MatchDetailView({
           compact
           live={isLive}
           league={match.leagueName}
-          home={{ name: displayHome, logo: toImageUrl(match.homeClubLogo ?? match.homeTeamLogo) }}
-          away={{ name: displayAway, logo: toImageUrl(match.awayClubLogo ?? match.awayTeamLogo) }}
+          home={{ name: displayHome, logo: toImageUrl(match.homeClubLogo ?? match.homeTeamLogo, IMAGE_SIZE.logoHeader) }}
+          away={{ name: displayAway, logo: toImageUrl(match.awayClubLogo ?? match.awayTeamLogo, IMAGE_SIZE.logoHeader) }}
           // spec-match-display-no-score-one-team-shootout D5/D6: a completed
           // match shows its final score (the live-derived timeline for an OM-run
           // match, the mirrored result otherwise) with the shootout line, or the
@@ -861,7 +862,7 @@ export function MatchDetailView({
               }}
               startIcon={
                 <Avatar
-                  src={toImageUrl(match.homeClubLogo ?? match.homeTeamLogo) || undefined}
+                  src={toImageUrl(match.homeClubLogo ?? match.homeTeamLogo, IMAGE_SIZE.logoList) || undefined}
                   variant={match.homeClubLogo || match.homeTeamLogo ? 'rounded' : 'circular'}
                   imgProps={{ style: { objectFit: 'contain' } }}
                   sx={{
@@ -896,7 +897,7 @@ export function MatchDetailView({
               }}
               startIcon={
                 <Avatar
-                  src={toImageUrl(match.awayClubLogo ?? match.awayTeamLogo) || undefined}
+                  src={toImageUrl(match.awayClubLogo ?? match.awayTeamLogo, IMAGE_SIZE.logoList) || undefined}
                   variant={match.awayClubLogo || match.awayTeamLogo ? 'rounded' : 'circular'}
                   imgProps={{ style: { objectFit: 'contain' } }}
                   sx={{

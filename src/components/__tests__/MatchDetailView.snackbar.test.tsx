@@ -58,7 +58,8 @@ let burstState: {
   guest: any | null;
 } = { bursts: [], current: null, latest: null, home: null, guest: null };
 
-vi.mock('@fh/ui', () => ({
+vi.mock('@fh/ui', async () => ({
+  ...(await import('../../__tests__/fhUiImage')),
   MatchScoreboard: () => null,
   MatchTimeline: () => null,
   MatchClock: () => null,

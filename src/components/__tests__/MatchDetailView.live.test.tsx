@@ -40,7 +40,8 @@ const liveClockState = vi.hoisted(() => ({
     cornerTime: 0,
   },
 }));
-vi.mock('@fh/ui', () => ({
+vi.mock('@fh/ui', async () => ({
+  ...(await import('../../__tests__/fhUiImage')),
   MatchScoreboard: ({ live, clock }: any) => {
     scoreboardLive.value = live;
     return <div data-testid="scoreboard" data-live={live ? '1' : '0'}>{clock}</div>;

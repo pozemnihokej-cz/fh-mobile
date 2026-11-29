@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, Avatar, Stack, InputBase, alpha, useTheme } from '@mui/material';
-import { StickyGlassHeader, EmptyState, FhIcon, typeScale, focusRing } from '@fh/ui';
+import { Box, Container, Typography, Stack, InputBase, alpha, useTheme } from '@mui/material';
+import { StorageAvatar as Avatar, StickyGlassHeader, EmptyState, FhIcon, typeScale, focusRing } from '@fh/ui';
 import { useTranslation } from '@fh/i18n';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { FanListSkeleton } from '../components/FanListSkeleton';
