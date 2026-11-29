@@ -312,7 +312,8 @@ describe('TEST-014 legacy referee photo paths are rewritten (Spec-AC-07)', () =>
     await waitFor(() => {
       const img = row.querySelector('img');
       expect(img).not.toBeNull();
-      expect(img!.getAttribute('src')).toBe('/storage/v1/object/public/assets/csph/persons/referee-delta.jpg');
+      // spec-storage-image-size-for-avatars: the photo is now the 400 px resized copy of that object.
+      expect(img!.getAttribute('src')).toBe('/storage/v1/render/image/public/assets/csph/persons/referee-delta.jpg?width=400&height=400&resize=contain');
     });
   });
 });

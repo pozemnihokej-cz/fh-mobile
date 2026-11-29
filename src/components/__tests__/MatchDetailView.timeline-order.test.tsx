@@ -53,6 +53,7 @@ vi.mock('@fh/ui', async () => {
   const timeline = await import('../../../../../packages/ui/src/match/hooks/useTimeline');
   const bursts = await import('../../../../../packages/ui/src/match/hooks/useTimelineEventBursts');
   return {
+    ...(await import('../../__tests__/fhUiImage')),
     MatchScoreboard: ({ clock: c }: any) => <div data-testid="scoreboard">{c}</div>,
     // The REAL shared timeline: this test pins what the fan sees.
     MatchTimeline: (await import('../../../../../packages/ui/src/match/components/MatchTimeline')).MatchTimeline,

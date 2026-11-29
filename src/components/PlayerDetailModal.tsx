@@ -10,7 +10,8 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
-import { FhIcon, focusRing } from '@fh/ui';
+import { FhIcon, focusRing, useImageFallback } from '@fh/ui';
+import { IMAGE_SIZE, isResizedImageUrl } from '@fh/runtime-urls';
 import { toImageUrl } from '../lib/runtimeUrls';
 import { formatPositionCz } from '../lib/playerUtils';
 import { isGuestSide, type LineupPlayer } from '../lib/adapters/lineup';
@@ -35,10 +36,14 @@ export function PlayerDetailModal({
     setImageError(false);
   }, [player?.id, player?.image]);
 
+  // spec-storage-image-size-for-avatars D5/D6: a 400 px copy; the original when
+  // the resized one cannot be loaded (hooks run before the early return).
+  const imageUrl = useImageFallback(toImageUrl(player?.image, IMAGE_SIZE.photo));
+  const teamLogoUrl = useImageFallback(toImageUrl(teamLogo, IMAGE_SIZE.logoList));
+
   if (!player) return null;
 
   const positionLabel = formatPositionCz(player.position, player.isCoach);
-  const imageUrl = toImageUrl(player.image);
   const isGuest = isGuestSide(player.side);
   const accentColor = isGuest ? theme.palette.info.main : theme.palette.primary.main;
 
@@ -114,7 +119,11 @@ export function PlayerDetailModal({
               component="img"
               src={imageUrl}
               alt={player.name}
-              onError={() => setImageError(true)}
+              // A failing resized copy is replaced by useImageFallback; only a failing
+              // original hides the photo.
+              onError={() => {
+                if (!isResizedImageUrl(imageUrl)) setImageError(true);
+              }}
               sx={{
                 width: '100%',
                 height: '100%',
@@ -192,10 +201,10 @@ export function PlayerDetailModal({
             justifyContent="center"
             sx={{ mb: 2 }}
           >
-            {teamLogo && (
+            {teamLogoUrl && (
               <Box
                 component="img"
-                src={toImageUrl(teamLogo) || undefined}
+                src={teamLogoUrl}
                 alt=""
                 sx={{ width: 18, height: 18, objectFit: 'contain' }}
               />

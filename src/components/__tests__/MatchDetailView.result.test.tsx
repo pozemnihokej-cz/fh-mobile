@@ -18,7 +18,8 @@ vi.mock('convex/react', () => ({
 vi.mock('@convex/_generated/api', () => ({
   api: { functions: { matches: { getBySupabaseId: 'matches.getBySupabaseId' }, roster: { list: 'roster.list' } } },
 }));
-vi.mock('@fh/ui', () => ({
+vi.mock('@fh/ui', async () => ({
+  ...(await import('../../__tests__/fhUiImage')),
   MatchScoreboard: (props: any) => {
     captured.scoreboard = props;
     return <div data-testid="scoreboard" />;

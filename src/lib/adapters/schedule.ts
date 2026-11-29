@@ -1,6 +1,7 @@
 import { unwrap, type SupabaseLike } from './supabaseRead';
 import { isSingleTeamMatch } from '@fh/schema';
 import { toImageUrl } from '../runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 
 /**
  * PRD-055 Phase 2 — Schedule adapter. Fixtures come from the already-anon
@@ -55,7 +56,7 @@ function teamSide(
 ): ScheduleSide {
   const t = id ? byId.get(id) : undefined;
   // CHANGE-194 Bug 1 — resolve stored storage paths to a proxied public URL.
-  return { name: t?.short_name || t?.name || '—', logoUrl: toImageUrl(t?.logo_url ?? null) };
+  return { name: t?.short_name || t?.name || '—', logoUrl: toImageUrl(t?.logo_url ?? null, IMAGE_SIZE.logoList) };
 }
 
 const dayFmt = new Intl.DateTimeFormat('cs-CZ', {

@@ -1,5 +1,5 @@
-import { Box, Container, Typography, Avatar, Stack, Button, alpha, useTheme } from '@mui/material';
-import { StickyGlassHeader, EmptyState, FhIcon, focusRing, typeScale } from '@fh/ui';
+import { Box, Container, Typography, Stack, Button, alpha, useTheme } from '@mui/material';
+import { StorageAvatar as Avatar, StickyGlassHeader, EmptyState, FhIcon, focusRing, typeScale } from '@fh/ui';
 import { useTranslation } from '@fh/i18n';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { FanListSkeleton } from '../components/FanListSkeleton';

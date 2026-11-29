@@ -36,7 +36,8 @@ vi.mock('@convex/_generated/api', () => ({
   },
 }));
 
-vi.mock('@fh/ui', () => ({
+vi.mock('@fh/ui', async () => ({
+  ...(await import('../../__tests__/fhUiImage')),
   MatchScoreboard: (props: any) => {
     captured.scoreboard = props;
     return <div data-testid="scoreboard" />;

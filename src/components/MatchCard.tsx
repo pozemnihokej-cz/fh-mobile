@@ -1,6 +1,7 @@
 import { MatchCard as UIMatchCard } from '@fh/ui';
 import { isMatchGenuinelyLive, deriveMatchStreamBadge, type MatchStreamFacts } from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 import { resolveDisplayTeamNames } from '../lib/teamNames';
 import { completedFanScore, isFanSingleTeam } from '../lib/matchResult';
 import { useTranslation } from '@fh/i18n';
@@ -138,11 +139,11 @@ export function MatchCard({
         name: homeName,
         // CHANGE-194 Bug 1 — resolve stored /storage/v1/assets/… paths to a
         // proxied public-object URL so real crests render (was raw → 404).
-        logo: toImageUrl(match.homeClubLogo ?? match.homeTeamLogo),
+        logo: toImageUrl(match.homeClubLogo ?? match.homeTeamLogo, IMAGE_SIZE.logoList),
       }}
       away={{
         name: awayName,
-        logo: toImageUrl(match.awayClubLogo ?? match.awayTeamLogo),
+        logo: toImageUrl(match.awayClubLogo ?? match.awayTeamLogo, IMAGE_SIZE.logoList),
       }}
       league={match.leagueName}
       location={match.venue ?? match.location}

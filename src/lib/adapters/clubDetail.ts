@@ -1,6 +1,7 @@
 import { unwrap, type SupabaseLike } from './supabaseRead';
 import { isSingleTeamMatch } from '@fh/schema';
 import { toImageUrl } from '../runtimeUrls';
+import { IMAGE_SIZE } from '@fh/runtime-urls';
 
 /**
  * PRD-055 Phase 2 — ClubDetail adapter. Composes the already-anon `clubs`,
@@ -83,7 +84,7 @@ export function toClubDetail(
     .map((t) => ({
       id: t.id,
       name: t.short_name || t.name || '—',
-      logoUrl: toImageUrl(t.logo_url), // CHANGE-194 Bug 1
+      logoUrl: toImageUrl(t.logo_url, IMAGE_SIZE.logoList), // CHANGE-194 Bug 1
       category: t.category || t.gender || null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -107,7 +108,7 @@ export function toClubDetail(
   return {
     id: club.id,
     name: club.marketing_name || club.short_name || club.official_name || '—',
-    logoUrl: toImageUrl(club.logo_url), // CHANGE-194 Bug 1
+    logoUrl: toImageUrl(club.logo_url, IMAGE_SIZE.logoHeader), // CHANGE-194 Bug 1
     web: club.web,
     teams: mappedTeams,
     fixtures,

@@ -25,7 +25,8 @@ vi.mock('@convex/_generated/api', () => ({
   },
 }));
 
-vi.mock('@fh/ui', () => ({
+vi.mock('@fh/ui', async () => ({
+  ...(await import('../../__tests__/fhUiImage')),
   MatchScoreboard: () => <div data-testid="scoreboard" />,
   MatchTimeline: () => null,
   MatchClock: () => null,
