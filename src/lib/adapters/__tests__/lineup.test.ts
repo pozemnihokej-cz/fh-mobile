@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupLineup } from '../lineup';
+import { groupLineup, enrichReferees } from '../lineup';
 
 describe('groupLineup (row → presentation)', () => {
   const rows = [
@@ -128,3 +128,73 @@ describe('fetchLineup', () => {
   });
 });
 
+
+
+describe('TEST-001 stable referee identities', () => {
+  it('coalesces unkeyed Supabase UUID rows by normalized name and keeps their roster enrichment key', () => {
+    const rosterId = '00000000-0000-4000-8000-000000000101';
+    const lineup = groupLineup([
+      { id: rosterId, name: 'Legacy Official', role: 'referee' },
+      { id: '00000000-0000-4000-8000-000000000102', name: ' legacy official ', role: 'official' },
+      { id: '00000000-0000-4000-8000-000000000103', external_player_id: 'known-one', name: 'Legacy Official', role: 'referee' },
+      { id: '00000000-0000-4000-8000-000000000104', external_player_id: 'known-two', name: 'Legacy Official', role: 'referee' },
+    ]);
+    expect(lineup.referees).toHaveLength(3);
+    expect(lineup.referees[0]).toMatchObject({ id: 'name:legacy official', rosterId });
+    expect(new Set(lineup.referees.map((r) => r.id)).size).toBe(3);
+    const enriched = enrichReferees(lineup, [
+      { roster_id: rosterId, external_player_id: null, club_name: 'Legacy Club', photo_url: '/legacy.jpg' },
+      { roster_id: '00000000-0000-4000-8000-000000000102', external_player_id: null, club_name: 'Other Club', photo_url: '/other.jpg' },
+    ]);
+    expect(enriched.referees[0]).toMatchObject({ rosterId, clubName: 'Legacy Club', image: '/legacy.jpg' });
+    expect(enriched.referees.slice(1).map((r) => r.clubName)).toEqual([null, null]);
+  });
+
+  it.each(['supabase', 'convex'])('preserves equal names and coalesces repeated keys from %s', (source) => {
+    const keyed = (key: string, extra = {}) => source === 'convex'
+      ? { _id: `cx-${key}`, externalPlayerId: key, ...extra }
+      : { id: `row-${key}`, external_player_id: key, ...extra };
+    const rows = [
+      { ...keyed('one'), name: 'Same Name', role: 'referee', photo_url: '/one.jpg' },
+      { ...keyed('two'), name: 'Same Name', role: 'official', photoUrl: '/two.jpg' },
+      { ...keyed('one'), name: 'Same Name', role: 'referee' },
+      { name: 'Legacy', role: 'referee' }, { name: ' legacy ', role: 'official' },
+      { ...keyed('blank'), name: ' ', role: 'referee' },
+      { id: 'player', name: 'Player', role: 'player', side: 'home' },
+    ];
+    const result = groupLineup(rows);
+    expect(result.referees).toHaveLength(3);
+    expect(result.referees.slice(0, 2).map((r) => r.image)).toEqual(['/one.jpg', '/two.jpg']);
+    expect(result.referees[0].id).not.toBe(result.referees[1].id);
+    expect(result.home.map((r) => r.id)).toEqual(['player']);
+    expect(result.guest).toEqual([]);
+  });
+});
+
+
+it('TEST-003 never joins by a shared name or conflicting key', () => {
+  const lineup = groupLineup([
+    { id: 'row-1', external_player_id: 'known', name: 'Official', role: 'referee' },
+    { _id: 'legacy-row', name: 'Official', role: 'referee' },
+    { _id: 'keyed-row', externalPlayerId: 'ambiguous', name: 'Official', role: 'referee' },
+  ]);
+  const result = enrichReferees(lineup, [
+    { roster_id: 'row-1', external_player_id: 'wrong', club_name: 'Wrong', photo_url: '/wrong.jpg' },
+    { roster_id: 'a', external_player_id: 'ambiguous', club_name: 'One', photo_url: '/one.jpg' },
+    { roster_id: 'b', external_player_id: 'ambiguous', club_name: 'Two', photo_url: '/two.jpg' },
+  ]);
+  expect(result.referees.map((r) => r.clubName)).toEqual([null, null, null]);
+  expect(result.referees.map((r) => r.image)).toEqual([null, null, null]);
+});
+
+
+it('TEST-003 keeps a unanimous club when duplicate keyed appointments carry different roster photos', () => {
+  const lineup = groupLineup([{ _id: 'cx-ref', externalPlayerId: 'ref', name: 'Official', role: 'referee', image: '/current.jpg' }]);
+  const details = [
+    { roster_id: 'a', external_player_id: 'ref', club_name: 'Registered Club', photo_url: '/first.jpg' },
+    { roster_id: 'b', external_player_id: 'ref', club_name: 'Registered Club', photo_url: '/second.jpg' },
+  ];
+  expect(enrichReferees(lineup, details).referees[0]).toMatchObject({ clubName: 'Registered Club', image: '/current.jpg' });
+  const noPhoto = groupLineup([{ _id: 'cx-ref', externalPlayerId: 'ref', name: 'Official', role: 'referee' }]);
+  expect(enrichReferees(noPhoto, details).referees[0]).toMatchObject({ clubName: 'Registered Club', image: null });
+});

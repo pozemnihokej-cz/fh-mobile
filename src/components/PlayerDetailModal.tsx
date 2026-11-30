@@ -18,6 +18,7 @@ import { isGuestSide, type LineupPlayer } from '../lib/adapters/lineup';
 
 export interface PlayerDetailModalProps {
   player: LineupPlayer | null;
+  context?: 'player' | 'referee';
   teamName?: string | null;
   teamLogo?: string | null;
   onClose: () => void;
@@ -25,6 +26,7 @@ export interface PlayerDetailModalProps {
 
 export function PlayerDetailModal({
   player,
+  context = 'player',
   teamName,
   teamLogo,
   onClose,
@@ -43,6 +45,7 @@ export function PlayerDetailModal({
 
   if (!player) return null;
 
+  const isReferee = context === 'referee';
   const positionLabel = formatPositionCz(player.position, player.isCoach);
   const isGuest = isGuestSide(player.side);
   const accentColor = isGuest ? theme.palette.info.main : theme.palette.primary.main;
@@ -50,6 +53,7 @@ export function PlayerDetailModal({
   return (
     <Dialog
       open={!!player}
+      aria-labelledby="person-detail-name"
       onClose={onClose}
       data-testid="player-detail-modal"
       PaperProps={{
@@ -79,7 +83,7 @@ export function PlayerDetailModal({
         {/* Close Button */}
         <IconButton
           onClick={onClose}
-          aria-label="Zavřít detail hráče"
+          aria-label={isReferee ? 'Zavřít detail rozhodčího' : 'Zavřít detail hráče'}
           size="small"
           sx={{
             position: 'absolute',
@@ -150,7 +154,7 @@ export function PlayerDetailModal({
               boxShadow: `0 12px 32px ${alpha(theme.palette.common.black, 0.5)}`,
             }}
           >
-            {player.jersey ? (
+            {!isReferee && player.jersey ? (
               player.jersey
             ) : (
               <FhIcon name="roster" sx={{ fontSize: '3.5rem', color: alpha(theme.palette.common.white, 0.5) }} />
@@ -159,7 +163,7 @@ export function PlayerDetailModal({
         )}
 
         {/* Jersey Number Tag */}
-        {player.jersey && (
+        {!isReferee && player.jersey && (
           <Typography
             sx={{
               display: 'inline-block',
@@ -181,6 +185,7 @@ export function PlayerDetailModal({
 
         {/* Player Name */}
         <Typography
+          id="person-detail-name"
           variant="h5"
           sx={{
             fontWeight: 900,
@@ -193,7 +198,7 @@ export function PlayerDetailModal({
         </Typography>
 
         {/* Team Name and Logo */}
-        {teamName && (
+        {!isReferee && teamName && (
           <Stack
             direction="row"
             spacing={0.75}
@@ -224,7 +229,7 @@ export function PlayerDetailModal({
 
         {/* Tags / Chips (Position, Captain, Coach) */}
         <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" sx={{ gap: 1 }}>
-          {player.isCaptain && (
+          {!isReferee && player.isCaptain && (
             <Chip
               label="Kapitán (C)"
               size="small"
@@ -238,7 +243,7 @@ export function PlayerDetailModal({
               }}
             />
           )}
-          {positionLabel && (
+          {!isReferee && positionLabel && (
             <Chip
               label={positionLabel}
               size="small"

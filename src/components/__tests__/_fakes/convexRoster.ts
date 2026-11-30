@@ -74,10 +74,22 @@ export class ConvexHttpClientFake {
 export const supabaseFake: {
   tables: Record<string, Row[]>;
   gate: Promise<void> | null;
+  rpcRows: Row[];
+  rpcGate: Promise<void> | null;
+  rpcError: boolean;
+  rpcCalls: Array<{ name: string; args: unknown }>;
+  rpc: (name: string, args: unknown) => Promise<unknown>;
   from: (table: string) => unknown;
 } = {
   tables: {},
   gate: null,
+  rpcRows: [], rpcGate: null, rpcError: false, rpcCalls: [],
+  async rpc(name, args) {
+    supabaseFake.rpcCalls.push({ name, args });
+    const rows = supabaseFake.rpcRows;
+    await supabaseFake.rpcGate;
+    return { data: rows, error: supabaseFake.rpcError ? new Error('RPC unavailable') : null };
+  },
   from(table: string) {
     const filters: Array<(r: Row) => boolean> = [];
     let single = false;
@@ -112,6 +124,7 @@ export const supabaseFake: {
 
 export function resetSupabaseFake(): void {
   supabaseFake.tables = {};
+  supabaseFake.rpcRows = []; supabaseFake.rpcGate = null; supabaseFake.rpcError = false; supabaseFake.rpcCalls = [];
   supabaseFake.gate = null;
 }
 

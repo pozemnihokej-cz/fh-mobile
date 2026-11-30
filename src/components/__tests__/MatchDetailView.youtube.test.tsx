@@ -157,7 +157,7 @@ describe('TEST-004 (Spec-AC-02, Spec-AC-06): MatchDetailView YouTube stream prev
     rpcMock.mockResolvedValue({ data: [], error: null });
 
     renderView();
-    await waitFor(() => expect(rpcMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(rpcMock.mock.calls.filter(([name]) => name === 'public_match_youtube_streams')).toHaveLength(1));
 
     expect(screen.queryByTestId('match-youtube-preview')).toBeNull();
     expect(screen.queryByTestId('match-youtube-iframe')).toBeNull();
@@ -171,6 +171,6 @@ describe('TEST-004 (Spec-AC-02, Spec-AC-06): MatchDetailView YouTube stream prev
     renderView();
     expect(screen.queryByTestId('match-youtube-preview')).toBeNull();
     expect(screen.queryByTestId('match-youtube-iframe')).toBeNull();
-    expect(rpcMock).not.toHaveBeenCalled();
+    expect(rpcMock.mock.calls.filter(([name]) => name === 'public_match_youtube_streams')).toHaveLength(0);
   });
 });
