@@ -364,6 +364,29 @@ describe('live referee detail TEST-003 and TEST-004', () => {
     expect(modal.querySelector('svg')).not.toBeNull();
   });
 
+  it('updates the open referee portrait when enrichment arrives after selection', async () => {
+    let release!: () => void;
+    supabaseFake.rpcGate = new Promise<void>((resolve) => { release = resolve; });
+    supabaseFake.rpcRows = [
+      { roster_id: 'r1', external_player_id: 'p1', club_name: 'Third Club', photo_url: 'https://images.example.com/delayed.jpg' },
+    ];
+    convexFake.rosterResult = await runRosterList([
+      { matchId: MATCH_ID, externalPlayerId: 'p1', name: 'Official', role: 'referee' },
+    ], MATCH_ID);
+
+    renderView(); openTab(/přehled/i);
+    const button = screen.getByRole('button', { name: 'Detail rozhodčího Official' });
+    expect(button).toHaveTextContent('—');
+    fireEvent.click(button);
+    const modal = await screen.findByTestId('player-detail-modal');
+    expect(within(modal).queryByRole('img')).toBeNull();
+
+    release();
+    await waitFor(() => expect(button).toHaveTextContent('Third Club'));
+    expect(await within(modal).findByRole('img', { name: 'Official' })).toHaveAttribute('src', 'https://images.example.com/delayed.jpg');
+    expect(screen.getByTestId('player-detail-modal')).toBe(modal);
+  });
+
   it('keeps names and existing photos available when enrichment is unavailable', async () => {
     supabaseFake.rpcError = true;
     convexFake.rosterResult = await runRosterList(mirroredRoster(MATCH_ID), MATCH_ID);

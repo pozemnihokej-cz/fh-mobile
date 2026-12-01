@@ -72,7 +72,7 @@ export function MatchDetailView({
   const [tunnelTab, setTunnelTab] = useState<'timeline' | 'overview' | 'roster'>('timeline');
   const [rosterSide, setRosterSide] = useState<'home' | 'guest'>('home');
   const [selectedPlayerModal, setSelectedPlayerModal] = useState<LineupPlayer | null>(null);
-  const [selectedRefereeModal, setSelectedRefereeModal] = useState<LineupPlayer | null>(null);
+  const [selectedRefereeId, setSelectedRefereeId] = useState<string | null>(null);
 
   const handleTabChange = (tab: 'timeline' | 'overview' | 'roster') => {
     setTunnelTab(tab);
@@ -137,7 +137,7 @@ export function MatchDetailView({
   const currentRefereeDetails = refereeDetails?.tenantId === tenantId && refereeDetails?.matchId === canonicalMatchId
     ? refereeDetails.rows : [];
   useEffect(() => {
-    setSelectedRefereeModal(null);
+    setSelectedRefereeId(null);
     setSelectedPlayerModal(null);
   }, [tenantId, canonicalMatchId]);
   const hasConvexRoster = Array.isArray(convexRoster) && convexRoster.length > 0;
@@ -147,6 +147,7 @@ export function MatchDetailView({
     }
     return enrichReferees(lineupData ?? { home: [], guest: [], referees: [] }, currentRefereeDetails);
   }, [hasConvexRoster, convexRoster, lineupData, currentRefereeDetails]);
+  const selectedReferee = lineup.referees.find((referee) => referee.id === selectedRefereeId) ?? null;
   // The roster is known once Convex delivered rows, the fallback returned rows,
   // or BOTH sources have answered. A fallback that settles empty while the
   // Convex subscription is still connecting proves nothing yet.
@@ -279,7 +280,7 @@ export function MatchDetailView({
         key={r.id || r.name}
         component="button"
         type="button"
-        onClick={() => setSelectedRefereeModal(r)}
+        onClick={() => setSelectedRefereeId(r.id)}
         aria-label={`Detail rozhodčího ${r.name}`}
         data-testid="referee-row"
         sx={{
@@ -1037,9 +1038,9 @@ export function MatchDetailView({
       </Snackbar>
 
       <PlayerDetailModal
-        player={selectedRefereeModal}
+        player={selectedReferee}
         context="referee"
-        onClose={() => setSelectedRefereeModal(null)}
+        onClose={() => setSelectedRefereeId(null)}
       />
       {/* Enlarged Player Detail Modal */}
       <PlayerDetailModal
