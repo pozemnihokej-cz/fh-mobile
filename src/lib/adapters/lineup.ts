@@ -20,6 +20,8 @@ export interface MatchPlayerRow {
   role?: string | null;
   side?: string | null;
   image?: string | null;
+  externalPlayerId?: string | null;
+  external_player_id?: string | null;
 }
 
 export interface LineupPlayer {
@@ -35,6 +37,9 @@ export interface LineupPlayer {
   isPlayer: boolean;
   image?: string | null;
   side?: 'home' | 'guest' | 'away';
+  rosterId?: string;
+  externalPlayerId?: string;
+  clubName?: string | null;
 }
 
 export interface Lineup {
@@ -107,6 +112,8 @@ function toPlayer(row: MatchPlayerRow): LineupPlayer {
   return {
     id: row._id || row.id || '',
     name: row.name || '—',
+    rosterId: !row._id ? row.id : undefined,
+    externalPlayerId: row.externalPlayerId || row.external_player_id || undefined,
     jersey: row.jerseyNumber || row.jersey_number || null,
     position: row.position || null,
     isCaptain: row.role === 'captain' || row.role === 'Captain' || row.role === 'C',
@@ -139,14 +146,16 @@ export function groupLineup(rows: MatchPlayerRow[]): Lineup {
   const seenReferees = new Set<string>();
   for (const r of rows) {
     if (isRefereeRow(r)) {
-      // A nameless row has no identity to show, so it is dropped rather than
-      // merged with other nameless rows into one blank entry. The same person
-      // delegated twice arrives as two rows; show them once.
-      const key = (r.name ?? '').trim().toLowerCase();
-      if (!key) continue;
+      // Show each known identity once, while keeping equal-name people distinct.
+      const name = (r.name ?? '').trim().toLowerCase();
+      if (!name) continue;
+      const externalId = r.externalPlayerId || r.external_player_id;
+      // Roster IDs identify appointments, not people. Keep them separately for
+      // enrichment while unkeyed people retain the normalized-name fallback.
+      const key = externalId ? `external:${externalId}` : `name:${name}`;
       if (!seenReferees.has(key)) {
         seenReferees.add(key);
-        referees.push(toPlayer(r));
+        referees.push({ ...toPlayer(r), id: key });
       }
       continue;
     }
@@ -173,7 +182,7 @@ export async function fetchLineup(
     const rows = unwrap<MatchPlayerRow[]>(
       await supabase
         .from('match_players')
-        .select('id,name,jersey_number,position,role,side,image')
+        .select('id,name,jersey_number,position,role,side,image,external_player_id')
         .eq('match_id', matchId),
     );
     if (rows && rows.length > 0) {
@@ -244,3 +253,40 @@ export async function fetchLineup(
   return { home: [], guest: [], referees: [] };
 }
 
+export interface RefereeDetail {
+  roster_id: string;
+  external_player_id: string | null;
+  club_name: string | null;
+  photo_url: string | null;
+}
+
+/** Optional public enrichment: roster availability never depends on this RPC. */
+export async function fetchRefereeDetails(
+  client: { rpc: (name: string, args: { p_tenant_id: string; p_match_id: string }) => PromiseLike<{ data: unknown; error: unknown }> },
+  tenantId: string,
+  matchId: string,
+): Promise<RefereeDetail[]> {
+  try {
+    const { data, error } = await client.rpc('public_match_referee_details', { p_tenant_id: tenantId, p_match_id: matchId });
+    return !error && Array.isArray(data) ? data as RefereeDetail[] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function enrichReferees(lineup: Lineup, details: RefereeDetail[]): Lineup {
+  return { ...lineup, referees: lineup.referees.map((referee) => {
+    const candidates = referee.rosterId
+      ? details.filter((detail) => detail.roster_id === referee.rosterId &&
+        (!referee.externalPlayerId || detail.external_player_id === referee.externalPlayerId))
+      : referee.externalPlayerId
+        ? details.filter((detail) => detail.external_player_id === referee.externalPlayerId)
+        : [];
+    // A duplicated appointment may carry different photos of the same official.
+    // Resolve each field independently, preserving only unanimous enrichment.
+    const first = candidates[0];
+    const clubName = first && candidates.every((r) => r.club_name === first.club_name) ? first.club_name : null;
+    const photo = first && candidates.every((r) => r.photo_url === first.photo_url) ? first.photo_url : null;
+    return { ...referee, clubName, image: referee.image || photo || null };
+  }) };
+}

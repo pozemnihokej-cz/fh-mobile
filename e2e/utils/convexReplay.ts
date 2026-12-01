@@ -48,6 +48,8 @@ export interface ConvexReplayOptions {
   timeline?: unknown[];
   /** Value replayed for `functions/matchControl:getLiveState` (spec-fan-live-score-header-card-mismatch). */
   liveState?: unknown;
+  /** Official and player rows delivered by the real roster subscription. */
+  roster?: unknown[];
   /**
    * Optional gate awaited before each reply is sent — lets a test assert the
    * loading skeleton is on screen BEFORE the data lands (Spec-AC-01).
@@ -94,13 +96,24 @@ export const REPLAY_MATCH_DETAIL = {
 /**
  * Install the matches-query replay on `page`. Must be called BEFORE `page.goto`.
  */
-export async function installConvexReplay(page: Page, opts: ConvexReplayOptions): Promise<void> {
+export async function installConvexReplay(page: Page, opts: ConvexReplayOptions): Promise<{ updateLiveState: (value: unknown) => void }> {
+  const liveSubscribers = new Set<(value: unknown) => void>();
+  let currentLiveState = opts.liveState;
   await page.routeWebSocket(/\/api\/[^/]+\/sync/, (ws) => {
     // Version is per-CONNECTION: each navigation opens a fresh Convex socket
     // whose RemoteQuerySet.version restarts at 0, so the counter must too
     // (a shared counter would drift and fail the start-version check on the
     // second navigation).
     let version = 0;
+    const sendValue = (queryId: number, value: unknown): void => {
+      const start = version++;
+      ws.send(JSON.stringify({
+        type: 'Transition',
+        startVersion: { querySet: start, ts: u64(start), identity: 0 },
+        endVersion: { querySet: version, ts: u64(version), identity: 0 },
+        modifications: [{ type: 'QueryUpdated', queryId, value, logLines: [] }],
+      }));
+    };
     ws.onMessage((message: string | Buffer) => {
       const raw = typeof message === 'string' ? message : Buffer.from(message).toString('utf-8');
       let parsed: {
@@ -122,8 +135,12 @@ export async function installConvexReplay(page: Page, opts: ConvexReplayOptions)
           value = opts.detail;
         } else if (/matchTimeline[:.]listEvents/.test(mod.udfPath) && opts.timeline !== undefined) {
           value = opts.timeline;
-        } else if (/matchControl[:.]getLiveState/.test(mod.udfPath) && opts.liveState !== undefined) {
-          value = opts.liveState;
+        } else if (/roster[:.]list/.test(mod.udfPath) && opts.roster !== undefined) {
+          value = opts.roster;
+        } else if (/matchControl[:.]getLiveState/.test(mod.udfPath) && currentLiveState !== undefined) {
+          value = currentLiveState;
+          const queryId = mod.queryId;
+          liveSubscribers.add((next) => sendValue(queryId, next));
         } else {
           continue; // leave timeline/clock/etc. queries pending (they render empty)
         }
@@ -147,4 +164,8 @@ export async function installConvexReplay(page: Page, opts: ConvexReplayOptions)
     });
     // NB: never ws.connectToServer() — the real Convex backend stays untouched.
   });
+  return { updateLiveState: (value) => {
+    currentLiveState = value;
+    for (const send of liveSubscribers) send(value);
+  } };
 }

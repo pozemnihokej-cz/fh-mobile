@@ -37,6 +37,8 @@ import { supabase } from '../lib/supabase';
 import { useAsyncData } from '../lib/useAsyncData';
 import {
   fetchLineup,
+  fetchRefereeDetails,
+  enrichReferees,
   formatRosterCount,
   groupLineup,
   isGuestSide,
@@ -70,6 +72,7 @@ export function MatchDetailView({
   const [tunnelTab, setTunnelTab] = useState<'timeline' | 'overview' | 'roster'>('timeline');
   const [rosterSide, setRosterSide] = useState<'home' | 'guest'>('home');
   const [selectedPlayerModal, setSelectedPlayerModal] = useState<LineupPlayer | null>(null);
+  const [selectedRefereeId, setSelectedRefereeId] = useState<string | null>(null);
 
   const handleTabChange = (tab: 'timeline' | 'overview' | 'roster') => {
     setTunnelTab(tab);
@@ -126,13 +129,25 @@ export function MatchDetailView({
     [canonicalMatchId],
     Boolean(canonicalMatchId),
   );
+  const { data: refereeDetails } = useAsyncData(async () => ({
+    tenantId,
+    matchId: canonicalMatchId,
+    rows: await fetchRefereeDetails(supabase, tenantId as string, canonicalMatchId as string),
+  }), [tenantId, canonicalMatchId], Boolean(tenantId && canonicalMatchId));
+  const currentRefereeDetails = refereeDetails?.tenantId === tenantId && refereeDetails?.matchId === canonicalMatchId
+    ? refereeDetails.rows : [];
+  useEffect(() => {
+    setSelectedRefereeId(null);
+    setSelectedPlayerModal(null);
+  }, [tenantId, canonicalMatchId]);
   const hasConvexRoster = Array.isArray(convexRoster) && convexRoster.length > 0;
   const lineup = useMemo<Lineup>(() => {
     if (hasConvexRoster) {
-      return groupLineup(convexRoster as any);
+      return enrichReferees(groupLineup(convexRoster as any), currentRefereeDetails);
     }
-    return lineupData ?? { home: [], guest: [], referees: [] };
-  }, [hasConvexRoster, convexRoster, lineupData]);
+    return enrichReferees(lineupData ?? { home: [], guest: [], referees: [] }, currentRefereeDetails);
+  }, [hasConvexRoster, convexRoster, lineupData, currentRefereeDetails]);
+  const selectedReferee = lineup.referees.find((referee) => referee.id === selectedRefereeId) ?? null;
   // The roster is known once Convex delivered rows, the fallback returned rows,
   // or BOTH sources have answered. A fallback that settles empty while the
   // Convex subscription is still connecting proves nothing yet.
@@ -263,9 +278,18 @@ export function MatchDetailView({
     return (
       <Box
         key={r.id || r.name}
+        component="button"
+        type="button"
+        onClick={() => setSelectedRefereeId(r.id)}
+        aria-label={`Detail rozhodčího ${r.name}`}
         data-testid="referee-row"
         sx={{
           minHeight: 44,
+          width: '100%',
+          textAlign: 'left',
+          font: 'inherit',
+          cursor: 'pointer',
+          ...focusRing(theme),
           display: 'flex',
           alignItems: 'center',
           gap: 1.25,
@@ -303,6 +327,9 @@ export function MatchDetailView({
           noWrap
         >
           {r.name}
+        </Typography>
+        <Typography data-testid="referee-club" sx={{ fontSize: '0.82rem', color: 'text.secondary', textAlign: 'right', maxWidth: '45%', overflowWrap: 'anywhere' }}>
+          {r.clubName || '—'}
         </Typography>
       </Box>
     );
@@ -1010,6 +1037,11 @@ export function MatchDetailView({
         })() : undefined}
       </Snackbar>
 
+      <PlayerDetailModal
+        player={selectedReferee}
+        context="referee"
+        onClose={() => setSelectedRefereeId(null)}
+      />
       {/* Enlarged Player Detail Modal */}
       <PlayerDetailModal
         player={selectedPlayerModal}

@@ -122,9 +122,10 @@ describe('MatchDetailView roster and player detail modal', () => {
     expect(modal).toBeInTheDocument();
 
     // Modal displays player name, jersey number, team, and Czech position
-    expect(screen.getByText('#1')).toBeInTheDocument();
-    expect(screen.getByText('SK Slavia')).toBeInTheDocument();
-    expect(screen.getByText('Kapitán (C)')).toBeInTheDocument();
+    expect(within(modal).getByText('#1')).toBeInTheDocument();
+    expect(within(modal).getByText('SK Slavia')).toBeInTheDocument();
+    expect(within(modal).getByText('Kapitán (C)')).toBeInTheDocument();
+    expect(within(modal).getByText('Brankář')).toBeInTheDocument();
 
     // Verify photo card renders with rounded corners
     const photoImg = modal.querySelector('img[alt="Jan Novák"]');
