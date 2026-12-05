@@ -7,6 +7,7 @@ import {
   Chip,
   IconButton,
   Stack,
+  ButtonBase,
   alpha,
   useTheme,
 } from '@mui/material';
@@ -33,15 +34,23 @@ export function PlayerDetailModal({
 }: PlayerDetailModalProps): JSX.Element | null {
   const theme = useTheme();
   const [imageError, setImageError] = useState(false);
+  // spec-fan-player-photo-fullscreen: the photo opens a full-screen viewer.
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerFallback, setViewerFallback] = useState(false);
 
   useEffect(() => {
     setImageError(false);
+    setViewerOpen(false);
+    setViewerFallback(false);
   }, [player?.id, player?.image]);
 
   // spec-storage-image-size-for-avatars D5/D6: a 400 px copy; the original when
   // the resized one cannot be loaded (hooks run before the early return).
   const imageUrl = useImageFallback(toImageUrl(player?.image, IMAGE_SIZE.photo));
   const teamLogoUrl = useImageFallback(toImageUrl(teamLogo, IMAGE_SIZE.logoList));
+  // D-4: the viewer loads the original stored image; the 400 px copy if it fails.
+  const originalUrl = toImageUrl(player?.image) ?? undefined;
+  const viewerUrl = viewerFallback || !originalUrl ? imageUrl : originalUrl;
 
   if (!player) return null;
 
@@ -103,8 +112,15 @@ export function PlayerDetailModal({
 
         {/* Player Photo (rounded portrait card) or fallback Avatar */}
         {imageUrl && !imageError ? (
-          <Box
+          <ButtonBase
+            onClick={() => setViewerOpen(true)}
+            aria-label="Zobrazit fotku na celou obrazovku"
+            data-testid="person-photo-button"
+            focusRipple
             sx={{
+              display: 'flex',
+              cursor: 'zoom-in',
+              ...focusRing(theme),
               width: 136,
               height: 168,
               mx: 'auto',
@@ -114,7 +130,6 @@ export function PlayerDetailModal({
               bgcolor: alpha(theme.palette.common.white, 0.06),
               border: `1px solid ${alpha(theme.palette.common.white, 0.14)}`,
               boxShadow: `0 12px 32px ${alpha(theme.palette.common.black, 0.5)}`,
-              display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -136,7 +151,7 @@ export function PlayerDetailModal({
                 display: 'block',
               }}
             />
-          </Box>
+          </ButtonBase>
         ) : (
           <Avatar
             variant="rounded"
@@ -259,6 +274,66 @@ export function PlayerDetailModal({
           )}
         </Stack>
       </Box>
+      {/* D-2/D-3: full-screen photo viewer; closes by button, tap or Escape. */}
+      <Dialog
+        open={viewerOpen && !!viewerUrl}
+        onClose={() => setViewerOpen(false)}
+        fullScreen
+        data-testid="person-photo-viewer"
+        // The accessible name belongs on the element with role="dialog" (the Paper).
+        PaperProps={{ 'aria-label': player.name, sx: { bgcolor: 'common.black', backgroundImage: 'none' } }}
+      >
+        <Box
+          onClick={() => setViewerOpen(false)}
+          sx={{
+            position: 'relative',
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'zoom-out',
+            // A tap target only; keyboard users close with Escape or the close button.
+            ...focusRing(theme),
+          }}
+        >
+          <Box
+            component="img"
+            src={viewerUrl}
+            alt={player.name}
+            data-testid="person-photo-viewer-image"
+            onError={() => {
+              if (!viewerFallback) setViewerFallback(true);
+            }}
+            sx={{
+              maxWidth: '100vw',
+              maxHeight: '100dvh',
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain',
+              display: 'block',
+            }}
+          />
+          <IconButton
+            onClick={(e) => {
+              e.stopPropagation();
+              setViewerOpen(false);
+            }}
+            aria-label="Zavřít fotku"
+            sx={{
+              position: 'absolute',
+              top: 'max(12px, env(safe-area-inset-top))',
+              right: 12,
+              color: 'common.white',
+              bgcolor: alpha(theme.palette.common.black, 0.55),
+              '&:hover': { bgcolor: alpha(theme.palette.common.black, 0.75) },
+              ...focusRing(theme),
+            }}
+          >
+            <FhIcon name="close" sx={{ fontSize: '1.5rem' }} />
+          </IconButton>
+        </Box>
+      </Dialog>
     </Dialog>
   );
 }
