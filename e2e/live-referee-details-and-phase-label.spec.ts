@@ -101,7 +101,8 @@ for (const viewport of [{ width: 360, height: 800 }, { width: 1280, height: 900 
       let baseline: { x: number; y: number; width: number; height: number } | undefined;
       for (const phase of ['1Q', '2Q', 'HT', 'B3', '4Q', '1H', '2H', 'SO']) {
         replay.updateLiveState({ ...live, phase });
-        await expect(clock.locator('.MuiTypography-root').first()).toHaveText(phase);
+        // ISSUE-322 / SPEC-432: quarters display as Q1..Q4 whatever the stored vocabulary.
+        await expect(clock.locator('.MuiTypography-root').first()).toHaveText(phase.replace(/^([1-4])Q$/, 'Q$1'));
         const metrics = await clock.evaluate((el) => {
           const [phaseEl, timeEl] = Array.from(el.querySelectorAll('.MuiTypography-root'));
           const box = el.getBoundingClientRect();
