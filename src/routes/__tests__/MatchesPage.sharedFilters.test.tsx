@@ -89,7 +89,8 @@ describe('TEST-010 (Spec-AC-10): Sport Live on the shared filter module', () => 
     renderPage();
     fireEvent.mouseDown(screen.getByLabelText('Filtrovat podle týmu'));
     fireEvent.click(screen.getByRole('option', { name: 'Slavia B' }));
-    expect(screen.getByText('Slavia B')).toBeDefined();
+    // spec-sport-live-multi-select-filters: the choice also shows as a chip in the team filter.
+    expect(screen.getAllByText('Slavia B').some((el) => !el.closest('[data-testid="filter-selection-chip"]'))).toBe(true);
     expect(screen.queryByText('Kbely')).toBeNull();
   });
 

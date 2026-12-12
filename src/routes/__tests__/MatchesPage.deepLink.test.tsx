@@ -65,7 +65,10 @@ function renderAt(url: string) {
 }
 
 function visibleHomeTeams(): string[] {
-  return ['Eden Domácí', 'Kbely Domácí', 'Eden Dorost'].filter((n) => screen.queryByText(n) !== null);
+  // spec-sport-live-multi-select-filters: a selected team also shows as a filter chip; count cards only.
+  return ['Eden Domácí', 'Kbely Domácí', 'Eden Dorost'].filter((n) =>
+    screen.queryAllByText(n).some((el) => !el.closest('[data-testid="filter-selection-chip"]')),
+  );
 }
 
 afterEach(cleanup);

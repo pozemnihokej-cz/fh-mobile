@@ -20,7 +20,7 @@ import {
   canRevealEarlier,
   matchListFromDate,
   matchListFilterOptions,
-  matchPassesListFilters,
+  matchPassesMultiListFilters,
   MATCH_LIST_DEFAULT_PAST_DAYS,
   MATCH_LIST_WIDEN_STEP_DAYS,
 } from '@fh/schema';
@@ -37,6 +37,24 @@ import {
   resolveMatchListDeepLink,
   type ResolvedMatchListFilters,
 } from '../lib/matchListDeepLink';
+
+/**
+ * spec-sport-live-multi-select-filters: the competition and team filters hold any number of values
+ * (an empty list = all). Session state written before this change carries one `selectedLeague` /
+ * `selectedTeam` string; it restores as a one-value selection.
+ */
+function restoreSelection(list: unknown, single: unknown): string[] {
+  if (Array.isArray(list)) return list.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  return typeof single === 'string' && single !== 'all' && single.trim().length > 0 ? [single] : [];
+}
+const sameSelection = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+const ALL_LEAGUES_LABEL = 'Všechny soutěže';
+const ALL_TEAMS_LABEL = 'Všechny týmy';
+/** A pick of the "all" entry clears the group; any other pick adds to it. */
+function nextSelection(values: readonly string[], allLabel: string): string[] {
+  return values.includes(allLabel) ? [] : [...values];
+}
 
 function startOfDay(ts: number): number {
   const d = new Date(ts);
@@ -152,8 +170,13 @@ export default function MatchesPage(): JSX.Element {
 
   // Independent filtering & pagination state — initialized from saved session if available
   const [selectedVenue, setSelectedVenue] = useState<string>(sessionFilters?.selectedVenue ?? 'all');
-  const [selectedLeague, setSelectedLeague] = useState<string>(sessionFilters?.selectedLeague ?? 'all');
-  const [selectedTeam, setSelectedTeam] = useState<string>(sessionFilters?.selectedTeam ?? 'all');
+  const [selectedLeagues, setSelectedLeagues] = useState<string[]>(() =>
+    restoreSelection(sessionFilters?.selectedLeagues, sessionFilters?.selectedLeague),
+  );
+  const [selectedTeams, setSelectedTeams] = useState<string[]>(() =>
+    restoreSelection(sessionFilters?.selectedTeams, sessionFilters?.selectedTeam),
+  );
+  const isFiltered = selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0;
   const [daysBack, setDaysBack] = useState<number>(savedState?.daysBack ?? 0);
   const [daysForward, setDaysForward] = useState<number>(savedState?.daysForward ?? 7);
 
@@ -169,16 +192,16 @@ export default function MatchesPage(): JSX.Element {
     const filters = resolveMatchListDeepLink(JSON.parse(deepLinkKey), matches as MatchCardData[]);
     deepLinkRef.current = { key: deepLinkKey, filters, settled: false };
     setSelectedVenue(filters.venue);
-    setSelectedLeague(filters.league);
-    setSelectedTeam(filters.team);
+    setSelectedLeagues(filters.league === 'all' ? [] : [filters.league]);
+    setSelectedTeams(filters.team === 'all' ? [] : [filters.team]);
   }, [deepLinkKey, matches]);
   useEffect(() => {
     const applied = deepLinkRef.current;
     if (!applied || applied.key !== deepLinkKey) return;
     const same =
       selectedVenue === applied.filters.venue &&
-      selectedLeague === applied.filters.league &&
-      selectedTeam === applied.filters.team;
+      sameSelection(selectedLeagues, applied.filters.league === 'all' ? [] : [applied.filters.league]) &&
+      sameSelection(selectedTeams, applied.filters.team === 'all' ? [] : [applied.filters.team]);
     if (same) {
       applied.settled = true;
       return;
@@ -193,7 +216,7 @@ export default function MatchesPage(): JSX.Element {
       },
       { replace: true },
     );
-  }, [deepLinkKey, selectedVenue, selectedLeague, selectedTeam, setSearchParams]);
+  }, [deepLinkKey, selectedVenue, selectedLeagues, selectedTeams, setSearchParams]);
 
   // Persist pagination & filter state to session storage
   useEffect(() => {
@@ -205,8 +228,10 @@ export default function MatchesPage(): JSX.Element {
         JSON.stringify({
           ...prevObj,
           selectedVenue,
-          selectedLeague,
-          selectedTeam,
+          selectedLeagues,
+          selectedTeams,
+          selectedLeague: undefined,
+          selectedTeam: undefined,
           daysBack,
           daysForward,
           pastWindowDays,
@@ -215,7 +240,7 @@ export default function MatchesPage(): JSX.Element {
     } catch {
       // sessionStorage unavailable
     }
-  }, [sessionKey, selectedVenue, selectedLeague, selectedTeam, daysBack, daysForward, pastWindowDays]);
+  }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, daysBack, daysForward, pastWindowDays]);
 
   // Track window scroll continuously
   useEffect(() => {
@@ -239,15 +264,15 @@ export default function MatchesPage(): JSX.Element {
   }, [sessionKey]);
 
   // Reset revealed past and future days when any filter is deliberately changed by the user
-  const prevFilterRef = useRef({ selectedVenue, selectedLeague, selectedTeam });
+  const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams });
   useEffect(() => {
     const prev = prevFilterRef.current;
     if (
       prev.selectedVenue !== selectedVenue ||
-      prev.selectedLeague !== selectedLeague ||
-      prev.selectedTeam !== selectedTeam
+      !sameSelection(prev.selectedLeagues, selectedLeagues) ||
+      !sameSelection(prev.selectedTeams, selectedTeams)
     ) {
-      prevFilterRef.current = { selectedVenue, selectedLeague, selectedTeam };
+      prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams };
       setDaysBack(0);
       setDaysForward(7);
       try {
@@ -258,8 +283,10 @@ export default function MatchesPage(): JSX.Element {
           JSON.stringify({
             ...prevObj,
             selectedVenue,
-            selectedLeague,
-            selectedTeam,
+            selectedLeagues,
+            selectedTeams,
+            selectedLeague: undefined,
+            selectedTeam: undefined,
             daysBack: 0,
             daysForward: 7,
             scrollY: 0,
@@ -270,7 +297,7 @@ export default function MatchesPage(): JSX.Element {
         // sessionStorage unavailable
       }
     }
-  }, [selectedVenue, selectedLeague, selectedTeam, sessionKey]);
+  }, [selectedVenue, selectedLeagues, selectedTeams, sessionKey]);
 
   // spec-sport-operator-match-list-filters: the venue, competition and team options come from
   // the filter module Sport Live shares with Sport Operator (`@fh/schema`), one fact record per
@@ -310,11 +337,11 @@ export default function MatchesPage(): JSX.Element {
   // Filter matches by selected venue, league, and team independently (shared module, see above).
   const filteredMatches = useMemo(() => {
     if (!matches) return [];
-    const filters = { venue: selectedVenue, league: selectedLeague, team: selectedTeam };
+    const filters = { venue: selectedVenue, leagues: selectedLeagues, teams: selectedTeams };
     return (matches as MatchCardData[]).filter(
-      (m) => m.status !== 'cancelled' && matchPassesListFilters(fanMatchFilterFacts(m), filters),
+      (m) => m.status !== 'cancelled' && matchPassesMultiListFilters(fanMatchFilterFacts(m), filters),
     );
-  }, [matches, selectedVenue, selectedLeague, selectedTeam]);
+  }, [matches, selectedVenue, selectedLeagues, selectedTeams]);
 
   // Group into timeline days (oldest revealed past day at top, future at bottom)
   const timeline = useMemo(() => {
@@ -421,8 +448,10 @@ export default function MatchesPage(): JSX.Element {
         JSON.stringify({
           ...prevObj,
           selectedVenue,
-          selectedLeague,
-          selectedTeam,
+          selectedLeagues,
+          selectedTeams,
+          selectedLeague: undefined,
+          selectedTeam: undefined,
           daysBack,
           daysForward,
           scrollY: window.scrollY,
@@ -573,20 +602,39 @@ export default function MatchesPage(): JSX.Element {
 
             {/* 2. League / Competition Filter */}
             <Grid item xs={12} sm={4}>
-              <Autocomplete<string, false, boolean, false>
+              <Autocomplete<string, true, boolean, false>
                 id="league-filter-autocomplete"
                 data-testid="league-filter-autocomplete"
                 size="small"
-                options={['Všechny soutěže', ...availableLeagues]}
-                value={selectedLeague === 'all' ? 'Všechny soutěže' : selectedLeague}
-                onChange={(_, newVal) => {
-                  setSelectedLeague(!newVal || newVal === 'Všechny soutěže' ? 'all' : newVal);
+                multiple
+                filterSelectedOptions
+                limitTags={3}
+                options={[ALL_LEAGUES_LABEL, ...availableLeagues]}
+                value={selectedLeagues}
+                onChange={(_, values) => {
+                  // spec-sport-live-multi-select-filters: picking adds a value; the "all" entry clears the group.
+                  setSelectedLeagues(nextSelection(values, ALL_LEAGUES_LABEL));
                 }}
-                disableClearable={selectedLeague === 'all'}
+                disableClearable={selectedLeagues.length === 0}
+                renderTags={(values, getTagProps) =>
+                  values.map((value, index) => {
+                    const { key, ...tagProps } = getTagProps({ index });
+                    return (
+                      <Chip
+                        key={key}
+                        {...tagProps}
+                        data-testid="filter-selection-chip"
+                        label={value}
+                        size="small"
+                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
+                      />
+                    );
+                  })
+                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="Filtrovat podle soutěže…"
+                    placeholder={selectedLeagues.length === 0 ? ALL_LEAGUES_LABEL : undefined}
                     variant="outlined"
                     size="small"
                     inputProps={{
@@ -611,7 +659,7 @@ export default function MatchesPage(): JSX.Element {
                         color: 'common.white',
                         fontSize: '0.85rem',
                         '& fieldset': {
-                          borderColor: selectedLeague !== 'all' ? 'primary.main' : alpha(theme.palette.common.white, 0.15),
+                          borderColor: selectedLeagues.length > 0 ? 'primary.main' : alpha(theme.palette.common.white, 0.15),
                         },
                         '&:hover fieldset': {
                           borderColor: alpha(theme.palette.primary.main, 0.5),
@@ -625,7 +673,7 @@ export default function MatchesPage(): JSX.Element {
                 )}
                 renderOption={(props, option) => (
                   <li {...props} key={option}>
-                    <Typography sx={{ fontSize: '0.85rem', fontWeight: option === (selectedLeague === 'all' ? 'Všechny soutěže' : selectedLeague) ? 800 : 500 }}>
+                    <Typography sx={{ fontSize: '0.85rem', fontWeight: option === ALL_LEAGUES_LABEL && selectedLeagues.length === 0 ? 800 : 500 }}>
                       {option}
                     </Typography>
                   </li>
@@ -650,20 +698,39 @@ export default function MatchesPage(): JSX.Element {
 
             {/* 3. Team Filter */}
             <Grid item xs={12} sm={4}>
-              <Autocomplete<string, false, boolean, false>
+              <Autocomplete<string, true, boolean, false>
                 id="team-filter-autocomplete"
                 data-testid="team-filter-autocomplete"
                 size="small"
-                options={['Všechny týmy', ...availableTeams]}
-                value={selectedTeam === 'all' ? 'Všechny týmy' : selectedTeam}
-                onChange={(_, newVal) => {
-                  setSelectedTeam(!newVal || newVal === 'Všechny týmy' ? 'all' : newVal);
+                multiple
+                filterSelectedOptions
+                limitTags={3}
+                options={[ALL_TEAMS_LABEL, ...availableTeams]}
+                value={selectedTeams}
+                onChange={(_, values) => {
+                  // spec-sport-live-multi-select-filters: picking adds a value; the "all" entry clears the group.
+                  setSelectedTeams(nextSelection(values, ALL_TEAMS_LABEL));
                 }}
-                disableClearable={selectedTeam === 'all'}
+                disableClearable={selectedTeams.length === 0}
+                renderTags={(values, getTagProps) =>
+                  values.map((value, index) => {
+                    const { key, ...tagProps } = getTagProps({ index });
+                    return (
+                      <Chip
+                        key={key}
+                        {...tagProps}
+                        data-testid="filter-selection-chip"
+                        label={value}
+                        size="small"
+                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
+                      />
+                    );
+                  })
+                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="Tým / Klub…"
+                    placeholder={selectedTeams.length === 0 ? ALL_TEAMS_LABEL : undefined}
                     variant="outlined"
                     size="small"
                     inputProps={{
@@ -688,7 +755,7 @@ export default function MatchesPage(): JSX.Element {
                         color: 'common.white',
                         fontSize: '0.85rem',
                         '& fieldset': {
-                          borderColor: selectedTeam !== 'all' ? 'primary.main' : alpha(theme.palette.common.white, 0.15),
+                          borderColor: selectedTeams.length > 0 ? 'primary.main' : alpha(theme.palette.common.white, 0.15),
                         },
                         '&:hover fieldset': {
                           borderColor: alpha(theme.palette.primary.main, 0.5),
@@ -702,7 +769,7 @@ export default function MatchesPage(): JSX.Element {
                 )}
                 renderOption={(props, option) => (
                   <li {...props} key={option}>
-                    <Typography sx={{ fontSize: '0.85rem', fontWeight: option === (selectedTeam === 'all' ? 'Všechny týmy' : selectedTeam) ? 800 : 500 }}>
+                    <Typography sx={{ fontSize: '0.85rem', fontWeight: option === ALL_TEAMS_LABEL && selectedTeams.length === 0 ? 800 : 500 }}>
                       {option}
                     </Typography>
                   </li>
@@ -727,7 +794,7 @@ export default function MatchesPage(): JSX.Element {
           </Grid>
 
           {/* Quick chip for nearest venue & Reset filters button */}
-          {((geoStatus === 'found' && (nearbyVenues?.length ?? 0) > 0) || (selectedVenue !== 'all' || selectedLeague !== 'all' || selectedTeam !== 'all')) && (
+          {((geoStatus === 'found' && (nearbyVenues?.length ?? 0) > 0) || isFiltered) && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 1.5 }}>
               {geoStatus === 'found' && (nearbyVenues ?? []).map((nv) => (
                 <Chip
@@ -760,19 +827,19 @@ export default function MatchesPage(): JSX.Element {
                 />
               ))}
 
-              {(selectedVenue !== 'all' || selectedLeague !== 'all' || selectedTeam !== 'all') && (
+              {isFiltered && (
                 <Chip
                   label="Zrušit filtry"
                   size="small"
                   onDelete={() => {
                     setSelectedVenue('all');
-                    setSelectedLeague('all');
-                    setSelectedTeam('all');
+                    setSelectedLeagues([]);
+                    setSelectedTeams([]);
                   }}
                   onClick={() => {
                     setSelectedVenue('all');
-                    setSelectedLeague('all');
-                    setSelectedTeam('all');
+                    setSelectedLeagues([]);
+                    setSelectedTeams([]);
                   }}
                   sx={{
                     fontWeight: 800,
@@ -825,7 +892,7 @@ export default function MatchesPage(): JSX.Element {
               icon={<FhIcon name="hockey" sx={{ fontSize: 44 }} />}
               title="Žádné zápasy"
               description={
-                selectedVenue !== 'all' || selectedLeague !== 'all' || selectedTeam !== 'all'
+                isFiltered
                   ? 'Pro zvolenou kombinaci filtrů se nekonají žádné zápasy.'
                   : 'Zatím nejsou naplánovány žádné zápasy.'
               }
