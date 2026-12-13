@@ -1,4 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// The Convex fallback answers an empty roster (no live server in unit tests).
+vi.mock('convex/browser', () => ({
+  ConvexHttpClient: class {
+    query(): Promise<unknown[]> {
+      return Promise.resolve([]);
+    }
+  },
+}));
 import { groupLineup, enrichReferees } from '../lineup';
 
 describe('groupLineup (row → presentation)', () => {
@@ -83,24 +92,30 @@ describe('fetchLineup', () => {
     expect(res.guest[0].name).toBe('Petr Host');
   });
 
-  it('falls back to team roster when match_players by match_id is empty', async () => {
+  it('lineup-no-guess AC-001: returns an empty lineup when the match has no players, without reading other matches', async () => {
+    const tables: string[] = [];
+    const teamReads: string[] = [];
     const fakeSupabase: any = {
       from: (table: string) => {
+        tables.push(table);
         if (table === 'match_players') {
           return {
-            select: (cols: string) => ({
+            select: () => ({
               eq: () => Promise.resolve({ data: [], error: null }),
-              in: (field: string, ids: string[]) => ({
-                order: () => ({
-                  limit: () => Promise.resolve({
-                    data: [
-                      { id: 'tp1', name: 'Adam Hostivař', jersey_number: '1', position: 'GK', role: 'player', team_id: 'TEAM_HOME' },
-                      { id: 'tp2', name: 'Bedřich President', jersey_number: '2', position: 'DF', role: 'player', team_id: 'TEAM_AWAY' },
-                    ],
-                    error: null,
+              in: (field: string) => {
+                teamReads.push(field);
+                return {
+                  order: () => ({
+                    limit: () => Promise.resolve({
+                      data: [
+                        { id: 'tp1', name: 'Adam Hostivař', role: 'player', team_id: 'TEAM_HOME' },
+                        { id: 'tp2', name: 'Bedřich President', role: 'player', team_id: 'TEAM_AWAY' },
+                      ],
+                      error: null,
+                    }),
                   }),
-                }),
-              }),
+                };
+              },
             }),
           };
         }
@@ -121,14 +136,11 @@ describe('fetchLineup', () => {
     };
 
     const res = await (await import('../lineup')).fetchLineup(fakeSupabase, 'M2');
-    expect(res.home).toHaveLength(1);
-    expect(res.home[0].name).toBe('Adam Hostivař');
-    expect(res.guest).toHaveLength(1);
-    expect(res.guest[0].name).toBe('Bedřich President');
+    expect(res).toEqual({ home: [], guest: [], referees: [] });
+    expect(teamReads).toEqual([]);
+    expect(tables).not.toContain('matches');
   });
 });
-
-
 
 describe('TEST-001 stable referee identities', () => {
   it('coalesces unkeyed Supabase UUID rows by normalized name and keeps their roster enrichment key', () => {
