@@ -949,6 +949,14 @@ export function MatchDetailView({
               <Stack spacing={0.75}>
                 {fieldPlayers.map((p) => renderPlayerRow(p))}
               </Stack>
+            ) : rosterResolved && lineup.home.length === 0 && lineup.guest.length === 0 ? (
+              // lineup-no-guess: the match has no lineup of its own yet; nothing is borrowed from other matches.
+              <Box data-testid="roster-empty" sx={{ textAlign: 'center', py: 3 }}>
+                <Typography sx={{ fontWeight: 700, fontSize: '0.9rem' }}>{t('mobile.fan.lineup.empty')}</Typography>
+                <Typography sx={{ color: 'text.secondary', fontSize: '0.85rem', mt: 0.5 }}>
+                  {t('mobile.fan.lineup.emptyDesc')}
+                </Typography>
+              </Box>
             ) : (
               <Typography sx={{ textAlign: 'center', color: 'text.secondary', py: 3, fontSize: '0.85rem' }}>
                 Žádní hráči v této sestavě

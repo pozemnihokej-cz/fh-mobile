@@ -160,10 +160,23 @@ describe('TEST-004 no misleading count before the lineup exists (Spec-AC-02)', (
 
     release();
     await waitFor(() => expect(fetchLineupSpy.calls.length).toBe(1));
-    // Let fetchLineup run its three fallbacks to the empty result.
+    // Let fetchLineup run its two reads (Supabase, Convex) to the empty result.
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByTestId('roster-side-home').textContent).not.toMatch(/\(\d/);
     expect(screen.getByTestId('roster-side-guest').textContent).not.toMatch(/\(\d/);
+  });
+});
+
+describe('lineup-no-guess AC-002 a match without its own lineup says so', () => {
+  // Rendered in the test locale (en); cs carries "Sestava není k dispozici" under the same keys.
+  it('shows the lineup-not-available state and no players once the empty roster resolves', async () => {
+    convexFake.rosterResult = [];
+    renderView();
+    openTab(/soupisky/i);
+    const empty = await screen.findByTestId('roster-empty');
+    expect(empty.textContent).toContain('Lineup not available');
+    expect(empty.textContent).toContain('No lineup has been submitted for this match yet.');
+    expect(screen.queryAllByTestId('lineup-player')).toHaveLength(0);
   });
 });
 

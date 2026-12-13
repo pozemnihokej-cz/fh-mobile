@@ -201,55 +201,11 @@ export async function fetchLineup(
       return groupLineup(rows as any);
     }
   } catch {
-    // Continue to third attempt
+    // No lineup for this match
   }
 
-  // Third attempt: Fallback to teams' known rosters for scheduled / upcoming matches
-  // where an official match sheet has not yet been submitted.
-  try {
-    const matchRes = await supabase
-      .from('matches')
-      .select('home_team_id,away_team_id')
-      .eq('id', matchId)
-      .maybeSingle();
-    const matchRow = unwrap<{ home_team_id?: string; away_team_id?: string }>(matchRes);
-    if (matchRow?.home_team_id || matchRow?.away_team_id) {
-      const teamIds = [matchRow.home_team_id, matchRow.away_team_id].filter(Boolean) as string[];
-      if (teamIds.length > 0) {
-        const teamPlayers = unwrap<Array<MatchPlayerRow & { team_id?: string }>>(
-          await supabase
-            .from('match_players')
-            .select('id,name,jersey_number,position,role,team_id,image')
-            .in('team_id', teamIds)
-            .order('created_at', { ascending: false })
-            .limit(120),
-        );
-        if (teamPlayers && teamPlayers.length > 0) {
-          const seenHome = new Set<string>();
-          const seenGuest = new Set<string>();
-          const syntheticRows: MatchPlayerRow[] = [];
-
-          for (const tp of teamPlayers) {
-            if (!tp.name) continue;
-            const isHome = tp.team_id === matchRow.home_team_id;
-            const seen = isHome ? seenHome : seenGuest;
-            if (seen.has(tp.name)) continue;
-            seen.add(tp.name);
-            syntheticRows.push({
-              ...tp,
-              side: isHome ? 'home' : 'guest',
-            });
-          }
-          if (syntheticRows.length > 0) {
-            return groupLineup(syntheticRows);
-          }
-        }
-      }
-    }
-  } catch {
-    // All attempts failed
-  }
-
+  // lineup-no-guess: a match without its own lineup shows none. Earlier lineups of the two teams are never
+  // offered as this match's lineup (they mixed old, hosting and missing players).
   return { home: [], guest: [], referees: [] };
 }
 
