@@ -1,7 +1,7 @@
 /**
  * spec-sport-live-youtube-match-icon (Spec-AC-01..03) — on the Sport Live Matches overview every
  * match with a YouTube broadcast shows the red YouTube mark between the away crest and the
- * score/status column, at the away crest's rendered height; a match without one shows none; score
+ * score/status column, at half the away crest's rendered height (spec-sport-live-youtube-icon-size); a match without one shows none; score
  * and status stay visible at phone and desktop widths.
  *
  * Tenant safety: only the `e2e-test` slug (read-only tenant lookup). Match rows come from the Convex
@@ -72,8 +72,8 @@ for (const vp of [{ name: '390', width: 390, height: 844 }, { name: '1280', widt
       const status = await card(n).locator('[data-testid="fh-matchcard-status"]').boundingBox();
       const box = await card(n).boundingBox();
       expect(crest && m && box).toBeTruthy();
-      // Same rendered height as the away crest (±0.5px rounding).
-      expect(Math.abs(m!.height - crest!.height)).toBeLessThanOrEqual(0.5);
+      // Half the away crest's rendered height (spec-sport-live-youtube-icon-size D2; ±0.5px rounding).
+      expect(Math.abs(m!.height - crest!.height / 2)).toBeLessThanOrEqual(0.5);
       // Order away crest → mark → status column, on one row. An EMPTY status column (a planned
       // match on a narrow phone, ISSUE-133) is not rendered; the mark then ends the row.
       expect(m!.x).toBeGreaterThanOrEqual(crest!.x + crest!.width - 0.5);

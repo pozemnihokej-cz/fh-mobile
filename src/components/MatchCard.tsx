@@ -161,6 +161,8 @@ export function MatchCard({
       singleTeam={isFanSingleTeam(match)}
       hasYoutubeStream={hasYoutubeStream}
       youtubeStream={youtubeStream}
+      // spec-sport-live-youtube-icon-size D2: the red YouTube icon at half its former size.
+      redYoutubeIconScale={0.5}
       youtubeStreamLabel={t('fanYoutube.cardIndicatorLabel')}
       playedLabel={t('matchResult.played')}
       shootoutLabel={t('matchResult.shootoutShort')}
