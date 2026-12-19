@@ -6,7 +6,7 @@
 // component test that uses jest-dom matchers (incl. the pre-existing routing.test).
 import { expect, afterEach } from 'vitest';
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure as configureTestingLibrary } from '@testing-library/react';
 expect.extend(jestDomMatchers);
 
 // PRD-055: this project's vitest config does not enable `globals`, so
@@ -14,6 +14,10 @@ expect.extend(jestDomMatchers);
 // the jsdom document accumulates mounts across tests ("Found multiple
 // elements"). Register cleanup explicitly for every test file.
 afterEach(() => cleanup());
+
+// CI only (ISSUE-354): on the shared CI runner a render can take longer than Testing Library's
+// default 1 s for findBy* / waitFor, so those wait up to 5 s there; locally they keep 1 s.
+if (process.env.CI) configureTestingLibrary({ asyncUtilTimeout: 5_000 });
 
 import { initI18n } from '@fh/i18n';
 
