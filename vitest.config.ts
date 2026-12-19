@@ -33,7 +33,11 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       include: ['src/**/__tests__/**/*.test.{ts,tsx}'],
       setupFiles: ['src/__tests__/setup.ts'],
-      testTimeout: 15000,
+      // CI (GitHub Actions sets CI=true) runs the app suites side by side on a shared runner
+      // with a 4-CPU quota, where a jsdom + userEvent flow runs about ten times slower than on a
+      // workstation (ISSUE-354: tests of 0.6-2 s locally timed out at 15-20 s there). The CI
+      // budget still fails a genuine hang; the local budget is unchanged.
+      testTimeout: process.env.CI ? 60_000 : 15_000,
       // When the loaded env has no anon key, tests use the non-secret placeholder.
       env: loadedEnv.VITE_SUPABASE_ANON_KEY ? {} : { VITE_SUPABASE_ANON_KEY: TEST_ANON_KEY },
     },
