@@ -53,9 +53,13 @@ describe('fan MatchCard wrapper → DS live prop (Spec-AC-03)', () => {
     expect(p.live).toBe(false);
   });
 
-  it('passes live=false for an in_progress match started long ago (awaiting closure)', () => {
-    const p = renderWrapper({ ...base, status: 'in_progress', startedAt: now - (MATCH_LIVE_WINDOW_MS + 60 * 60_000) });
+  it('passes live=false for an in_progress match whose play ended long ago', () => {
+    // spec-operator-live-match-status-labels: time since kickoff alone no longer ends play; the final
+    // period expiring does (here 80 min ago: the shared list label says "Ukončeno").
+    const playEnd = { phase: '4Q', running: false, finalPeriodEndsAt: now - 80 * 60_000, shootoutActive: false, shootoutEndedAt: null };
+    const p = renderWrapper({ ...base, status: 'in_progress', startedAt: now - (MATCH_LIVE_WINDOW_MS + 60 * 60_000), playEnd });
     expect(p.live).toBe(false);
+    expect(p.statusLabel).toBe('completed');
   });
 
   it('passes live=false for a completed match', () => {

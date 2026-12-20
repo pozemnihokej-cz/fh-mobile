@@ -1,5 +1,6 @@
 import { MatchCard as UIMatchCard } from '@fh/ui';
-import { isMatchGenuinelyLive, deriveMatchStreamBadge, type MatchStreamFacts } from '@fh/schema';
+import { useRerenderAt } from '../hooks/useListClock';
+import { deriveMatchListLabel, deriveMatchStreamBadge, type MatchPlayEnd, type MatchStreamFacts } from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
 import { IMAGE_SIZE } from '@fh/runtime-urls';
 import { resolveDisplayTeamNames } from '../lib/teamNames';
@@ -51,6 +52,11 @@ export interface MatchCardData {
   homeScore?: number;
   awayScore?: number;
   liveRunning?: boolean;
+  /**
+   * spec-operator-live-match-status-labels D-3: the end-of-play facts from Convex `matches.list`
+   * (final period expiry, shoot-out state) the shared list label is decided from.
+   */
+  playEnd?: MatchPlayEnd | null;
   venue?: string | null;
   liveState?: { phase?: string };
   /**
@@ -89,30 +95,30 @@ export function MatchCard({
    */
   streamFacts?: MatchStreamFacts;
 }): JSX.Element {
-  // Derive genuine liveness the SAME way OM does (shared @fh/schema derivation):
-  // the Supabase→Convex mirror only writes `in_progress` — never `live` — so a
-  // literal status check would never light the badge (fan-app-live-status-derivation).
-  const liveness = isMatchGenuinelyLive({
+  // spec-operator-live-match-status-labels D-1/D-6: the list label is the SAME shared decision Sport
+  // Operator renders (`@fh/schema` deriveMatchListLabel) over the same Convex facts and stream facts;
+  // the card re-renders by itself when a threshold passes (D-7).
+  const decision = deriveMatchListLabel({
     status: match.status,
-    scheduledDate: match.date,
     startedAt: match.startedAt,
+    playEnd: match.playEnd ?? null,
+    broadcast: streamFacts ?? null,
     now: Date.now(),
   });
-
-  const now = Date.now();
-  // Check if awaiting closure (started long ago, not finalized)
-  const isAwaitingClosure =
-    match.status === 'in_progress' && !liveness;
+  useRerenderAt(decision.nextChangeAt);
+  const label = decision.label;
+  const liveness = label === 'playing' || label === 'broadcasting';
+  const isAwaitingClosure = label === 'awaiting_closure';
 
   // Only show/pass score if the match is completed, genuinely live, or awaiting closure.
   // Scheduled fixtures must NOT show score (rendering 0:0 reads as a goalless draw).
-  const isPlayedOrLive = match.status === 'completed' || liveness || isAwaitingClosure;
+  const isPlayedOrLive = match.status === 'completed' || label != null;
 
   // spec-match-display-no-score-one-team-shootout D5: a completed match takes
   // its score from completedFanScore (timeline for an OM-run match, the mirrored
   // result otherwise — none at all for a result-less one). Live and
   // awaiting-closure matches keep the timeline score.
-  const isFinal = match.status === 'completed' && !liveness && !isAwaitingClosure;
+  const isFinal = match.status === 'completed';
   const finalScore = isFinal ? completedFanScore(match) : null;
   const resolvedScore = isFinal
     ? (finalScore ?? undefined)
@@ -126,10 +132,10 @@ export function MatchCard({
 
   const { home: homeName, away: awayName } = resolveDisplayTeamNames(match);
 
-  // spec-match-list-youtube-stream-badge D1: awaiting closure counts as finished.
+  // spec-match-list-youtube-stream-badge D1: awaiting closure (and the list's "Ukončeno") counts as finished.
   const streamState = deriveMatchStreamBadge(
     streamFacts,
-    liveness ? 'live' : match.status === 'completed' || isAwaitingClosure ? 'finished' : 'scheduled',
+    liveness ? 'live' : label != null ? 'finished' : 'scheduled',
   );
   const youtubeStream = streamState ? { state: streamState, label: t(`fanYoutube.badge.${streamState}`) } : null;
 
@@ -152,6 +158,7 @@ export function MatchCard({
       live={liveness}
       liveRunning={match.liveRunning}
       awaitingClosure={isAwaitingClosure}
+      statusLabel={label}
       score={resolvedScore}
       phase={match.liveState?.phase}
       starred={isStarred}

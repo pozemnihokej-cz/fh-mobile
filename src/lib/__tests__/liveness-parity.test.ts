@@ -60,7 +60,9 @@ describe('TEST-006 (Spec-AC-05): no residual literal "live" gate in fan surfaces
     it(`${rel} imports the shared @fh/schema derivation`, () => {
       const src = fs.readFileSync(path.join(SRC, rel), 'utf-8');
       expect(src).toMatch(/from ['"]@fh\/schema['"]/);
-      expect(src).toMatch(/isMatchGenuinelyLive/);
+      // spec-operator-live-match-status-labels: the list card derives its label with the shared
+      // deriveMatchListLabel (the decision Sport Operator uses); the other surfaces keep isMatchGenuinelyLive.
+      expect(src).toMatch(rel === 'components/MatchCard.tsx' ? /deriveMatchListLabel/ : /isMatchGenuinelyLive/);
     });
 
     it(`${rel} contains no literal status === 'live' gate`, () => {
