@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useHref, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
 import {
@@ -12,6 +12,10 @@ import {
   Autocomplete,
   TextField,
   Paper,
+  IconButton,
+  Tooltip,
+  Snackbar,
+  Alert,
   alpha,
   useTheme,
 } from '@mui/material';
@@ -32,10 +36,15 @@ import { useNearestVenue } from '../hooks/useNearestVenue';
 import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
 import { fanMatchFilterFacts } from '../lib/matchListFilters';
 import {
-  MATCH_LIST_DEEP_LINK_PARAMS,
-  readMatchListDeepLink,
-  resolveMatchListDeepLink,
-  type ResolvedMatchListFilters,
+  DEFAULT_DAYS_FORWARD,
+  daysBackFromDay,
+  daysBetween,
+  matchListOwnedKey,
+  parseLocalDay,
+  readMatchListView,
+  resolveMatchListView,
+  serializeMatchListView,
+  withMatchListView,
 } from '../lib/matchListDeepLink';
 
 /**
@@ -138,10 +147,22 @@ export default function MatchesPage(): JSX.Element {
    * No ceiling: the future is bounded by the scheduling horizon, and every
    * forward "show more" step must keep working without a refetch.
    */
-  const [pastWindowDays, setPastWindowDays] = useState<number>(
-    savedState?.pastWindowDays ?? MATCH_LIST_DEFAULT_PAST_DAYS,
-  );
+  // PRD-072 + spec-fan-match-list-share-link: a URL carrying any list parameter (filters, `from`, `to`) is the view
+  // to show. It wins over the saved session — none of the session filters or the session date window is reused
+  // while one is present. A URL without them keeps the session restore.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const todayAnchor = useMemo(() => startOfDay(Date.now()), []);
+  const [initialLink] = useState(() => readMatchListView(searchParams, todayAnchor));
+  const initialFromDay = initialLink?.from ? parseLocalDay(initialLink.from) : null;
+  const sessionFilters = initialLink ? null : savedState;
+
+  const [pastWindowDays, setPastWindowDays] = useState<number>(() =>
+    Math.max(
+      savedState?.pastWindowDays ?? MATCH_LIST_DEFAULT_PAST_DAYS,
+      initialFromDay !== null ? daysBetween(initialFromDay, todayAnchor) : 0,
+    ),
+  );
   const fromDate = useMemo(
     () => matchListFromDate(todayAnchor, pastWindowDays),
     [todayAnchor, pastWindowDays],
@@ -159,15 +180,6 @@ export default function MatchesPage(): JSX.Element {
     tenantId ? { tenantId } : 'skip',
   );
 
-  // PRD-072: `?venue=` / `?league=` (or the name fallbacks) preselect a filter. A deep link wins over the saved
-  // session filters — none of them, the team filter included, is reused while one is present.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const deepLinkKey = useMemo(() => {
-    const link = readMatchListDeepLink(searchParams);
-    return link ? JSON.stringify(link) : null;
-  }, [searchParams]);
-  const sessionFilters = deepLinkKey ? null : savedState;
-
   // Independent filtering & pagination state — initialized from saved session if available
   const [selectedVenue, setSelectedVenue] = useState<string>(sessionFilters?.selectedVenue ?? 'all');
   const [selectedLeagues, setSelectedLeagues] = useState<string[]>(() =>
@@ -177,46 +189,62 @@ export default function MatchesPage(): JSX.Element {
     restoreSelection(sessionFilters?.selectedTeams, sessionFilters?.selectedTeam),
   );
   const isFiltered = selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0;
-  const [daysBack, setDaysBack] = useState<number>(savedState?.daysBack ?? 0);
-  const [daysForward, setDaysForward] = useState<number>(savedState?.daysForward ?? 7);
+  const [daysBack, setDaysBack] = useState<number>(sessionFilters?.daysBack ?? 0);
+  const [daysForward, setDaysForward] = useState<number>(sessionFilters?.daysForward ?? DEFAULT_DAYS_FORWARD);
 
   const { nearestVenueName, nearbyVenues, status: geoStatus } = useNearestVenue(visibleVenues, {
     matches: matches as any,
   });
 
-  // PRD-072: apply a deep link once the rows it names have loaded; once the reader moves the filters away from it,
-  // drop its parameters so a refresh does not bring the old selection back.
-  const deepLinkRef = useRef<{ key: string; filters: ResolvedMatchListFilters; settled: boolean } | null>(null);
+  // The filters the reset-on-change effect below last saw. A view restored from the URL primes it, so restoring
+  // filters does not also wipe the restored date window.
+  const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams });
+
+  // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded. `syncedKeyRef` holds the
+  // owned parameters the screen already reflects (applied, or written by the page itself), so the page never
+  // re-applies its own address; a different address reached without remount (an in-app link) is applied.
+  // `applyVersion` lets the writer below skip the commit in which the applied state has not rendered yet.
+  const urlKey = useMemo(() => matchListOwnedKey(searchParams), [searchParams]);
+  const syncedKeyRef = useRef<string | null>(null);
+  const applyVersionRef = useRef(0);
+  const [applyVersion, setApplyVersion] = useState(0);
   useEffect(() => {
-    if (!deepLinkKey || !matches || deepLinkRef.current?.key === deepLinkKey) return;
-    const filters = resolveMatchListDeepLink(JSON.parse(deepLinkKey), matches as MatchCardData[]);
-    deepLinkRef.current = { key: deepLinkKey, filters, settled: false };
-    setSelectedVenue(filters.venue);
-    setSelectedLeagues(filters.league === 'all' ? [] : [filters.league]);
-    setSelectedTeams(filters.team === 'all' ? [] : [filters.team]);
-  }, [deepLinkKey, matches]);
-  useEffect(() => {
-    const applied = deepLinkRef.current;
-    if (!applied || applied.key !== deepLinkKey) return;
-    const same =
-      selectedVenue === applied.filters.venue &&
-      sameSelection(selectedLeagues, applied.filters.league === 'all' ? [] : [applied.filters.league]) &&
-      sameSelection(selectedTeams, applied.filters.team === 'all' ? [] : [applied.filters.team]);
-    if (same) {
-      applied.settled = true;
+    if (!matches || urlKey === syncedKeyRef.current) return;
+    const today = startOfDay(Date.now());
+    const link = readMatchListView(searchParams, today);
+    if (!link) return; // no list parameter: the current view stays, the writer mirrors it
+    const fromDay = link.from ? parseLocalDay(link.from) : null;
+    if (fromDay !== null && daysBetween(fromDay, today) > pastWindowDays) {
+      // The fetch floor does not reach `from` yet: widen it and apply once the wider window has loaded.
+      setPastWindowDays(daysBetween(fromDay, today));
       return;
     }
-    if (!applied.settled) return;
-    deepLinkRef.current = null;
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        for (const param of MATCH_LIST_DEEP_LINK_PARAMS) next.delete(param);
-        return next;
-      },
-      { replace: true },
-    );
-  }, [deepLinkKey, selectedVenue, selectedLeagues, selectedTeams, setSearchParams]);
+    const rows = (matches as MatchCardData[]).filter((m) => m.status !== 'cancelled');
+    const filters = resolveMatchListView(link, rows);
+    let restoredBack = 0;
+    if (fromDay !== null) {
+      const multi = { venue: filters.venue, leagues: filters.leagues, teams: filters.teams };
+      const pastDays = new Set(
+        rows.filter((m) => matchPassesMultiListFilters(fanMatchFilterFacts(m), multi)).map((m) => startOfDay(m.date)),
+      );
+      restoredBack = daysBackFromDay([...pastDays], fromDay, today);
+    }
+    const toDay = link.to ? parseLocalDay(link.to) : null;
+    const restoredForward = toDay !== null ? daysBetween(today, toDay) : DEFAULT_DAYS_FORWARD;
+    prevFilterRef.current = {
+      selectedVenue: filters.venue,
+      selectedLeagues: filters.leagues,
+      selectedTeams: filters.teams,
+    };
+    setSelectedVenue(filters.venue);
+    setSelectedLeagues(filters.leagues);
+    setSelectedTeams(filters.teams);
+    setDaysBack(restoredBack);
+    setDaysForward(restoredForward);
+    syncedKeyRef.current = urlKey;
+    applyVersionRef.current += 1;
+    setApplyVersion(applyVersionRef.current);
+  }, [urlKey, searchParams, matches, pastWindowDays]);
 
   // Persist pagination & filter state to session storage
   useEffect(() => {
@@ -264,8 +292,9 @@ export default function MatchesPage(): JSX.Element {
   }, [sessionKey]);
 
   // Reset revealed past and future days when any filter is deliberately changed by the user
-  const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams });
   useEffect(() => {
+    // A URL view applied in this commit has not rendered yet: these values are the stale ones it replaces.
+    if (applyVersion !== applyVersionRef.current) return;
     const prev = prevFilterRef.current;
     if (
       prev.selectedVenue !== selectedVenue ||
@@ -274,7 +303,7 @@ export default function MatchesPage(): JSX.Element {
     ) {
       prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams };
       setDaysBack(0);
-      setDaysForward(7);
+      setDaysForward(DEFAULT_DAYS_FORWARD);
       try {
         const currentRaw = sessionStorage.getItem(sessionKey);
         const prevObj = currentRaw ? JSON.parse(currentRaw) : {};
@@ -297,7 +326,7 @@ export default function MatchesPage(): JSX.Element {
         // sessionStorage unavailable
       }
     }
-  }, [selectedVenue, selectedLeagues, selectedTeams, sessionKey]);
+  }, [selectedVenue, selectedLeagues, selectedTeams, sessionKey, applyVersion]);
 
   // spec-sport-operator-match-list-filters: the venue, competition and team options come from
   // the filter module Sport Live shares with Sport Operator (`@fh/schema`), one fact record per
@@ -382,6 +411,7 @@ export default function MatchesPage(): JSX.Element {
 
     return {
       days,
+      earliestPastDay: revealedPast[0] ?? null,
       nextPastDayKey,
       nextFutureDayKey,
       hasPastMatches: pastKeys.length > 0,
@@ -393,6 +423,49 @@ export default function MatchesPage(): JSX.Element {
   // spec-match-list-youtube-stream-badge D4/D6: one batched stream read for the cards on screen.
   const visibleMatches = useMemo(() => timeline.days.flatMap((day) => day.items), [timeline.days]);
   const streamFacts = useMatchStreamBadges(tenantId, visibleMatches);
+
+  // spec-fan-match-list-share-link D-1/D-3: the owned parameters that reproduce the screen, and the writer that keeps
+  // the address equal to them on every filter, window step and reset (replace — never a new history entry).
+  const viewSearch = useMemo(() => {
+    if (!matches) return null;
+    return serializeMatchListView(
+      {
+        venue: selectedVenue,
+        leagues: selectedLeagues,
+        teams: selectedTeams,
+        earliestPastDay: timeline.earliestPastDay,
+        daysForward,
+      },
+      (matches as MatchCardData[]).filter((m) => m.status !== 'cancelled'),
+      startOfDay(Date.now()),
+    ).toString();
+  }, [matches, selectedVenue, selectedLeagues, selectedTeams, timeline.earliestPastDay, daysForward]);
+  useEffect(() => {
+    if (viewSearch === null || applyVersion !== applyVersionRef.current) return;
+    // An incoming URL view not applied yet (the rows it needs are still loading) is not overwritten.
+    if (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now()))) return;
+    syncedKeyRef.current = viewSearch;
+    if (viewSearch === urlKey) return;
+    setSearchParams((prev) => withMatchListView(prev, new URLSearchParams(viewSearch)), { replace: true });
+  }, [viewSearch, urlKey, searchParams, applyVersion, setSearchParams]);
+
+  // spec-fan-match-list-share-link D-5: copy the absolute address of the current view.
+  const copySearch = withMatchListView(
+    searchParams,
+    new URLSearchParams(viewSearch ?? urlKey),
+  ).toString();
+  const copyHref = useHref({ pathname: location.pathname, search: copySearch ? `?${copySearch}` : '' });
+  // The notice keeps its kind while it closes, so the fading message never switches text.
+  const [copyNotice, setCopyNotice] = useState<{ open: boolean; kind: 'copied' | 'error' }>({ open: false, kind: 'copied' });
+  const handleCopyLink = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(new URL(copyHref, window.location.origin).toString());
+      setCopyNotice({ open: true, kind: 'copied' });
+    } catch {
+      setCopyNotice({ open: true, kind: 'error' });
+    }
+  };
 
   /**
    * One step further into the past. While the fetched window still holds an
@@ -470,7 +543,17 @@ export default function MatchesPage(): JSX.Element {
       <StickyGlassHeader
         sx={{ mb: 2 }}
         maxWidth={false}
-        title={tenantName || 'Zápasy'}
+        title={
+          // spec-fan-match-list-share-link D-4: the whole tenant name, wrapping instead of being cut at phone width.
+          <Box
+            component="span"
+            data-testid="matches-title"
+            style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+            sx={{ display: 'block' }}
+          >
+            {tenantName || 'Zápasy'}
+          </Box>
+        }
         subtitle="Program a výsledky"
         leading={
           <Box
@@ -499,16 +582,33 @@ export default function MatchesPage(): JSX.Element {
           </Box>
         }
         action={
-          <Button
-            component={Link}
-            to="../live"
-            relative="path"
-            size="small"
-            startIcon={<FhIcon name="score" inline />}
-            sx={{ color: 'common.white', fontWeight: 800, borderRadius: '10px', ...focusRing(theme) }}
-          >
-            Živě
-          </Button>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+            <Tooltip title="Kopírovat odkaz na tento výběr">
+              <IconButton
+                data-testid="matches-copy-link"
+                aria-label="Kopírovat odkaz na tento výběr"
+                onClick={handleCopyLink}
+                sx={{
+                  color: copyNotice.open && copyNotice.kind === 'copied' ? 'success.main' : 'common.white',
+                  width: 40,
+                  height: 40,
+                  ...focusRing(theme),
+                }}
+              >
+                <FhIcon name="copy" inline sx={{ fontSize: '1.15rem' }} />
+              </IconButton>
+            </Tooltip>
+            <Button
+              component={Link}
+              to="../live"
+              relative="path"
+              size="small"
+              startIcon={<FhIcon name="score" inline />}
+              sx={{ color: 'common.white', fontWeight: 800, borderRadius: '10px', ...focusRing(theme) }}
+            >
+              Živě
+            </Button>
+          </Box>
         }
       />
 
@@ -1042,6 +1142,22 @@ export default function MatchesPage(): JSX.Element {
           </Box>
         </AsyncBoundary>
       </Container>
+
+      <Snackbar
+        open={copyNotice.open}
+        autoHideDuration={copyNotice.kind === 'error' ? 4000 : 2000}
+        onClose={() => setCopyNotice((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          severity={copyNotice.kind === 'error' ? 'error' : 'success'}
+          variant="filled"
+          role={copyNotice.kind === 'error' ? 'alert' : 'status'}
+          sx={{ width: '100%', fontWeight: 700 }}
+        >
+          {copyNotice.kind === 'error' ? 'Odkaz se nepodařilo zkopírovat.' : 'Odkaz na tento výběr byl zkopírován.'}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

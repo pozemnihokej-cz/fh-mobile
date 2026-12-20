@@ -39,7 +39,11 @@ vi.mock('../../hooks/useNearestVenue', () => ({
 
 const KEY = 'fh.matches.tenant-1.state';
 afterEach(cleanup);
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  sessionStorage.clear();
+  // spec-fan-match-list-share-link: the list writes its view into the address; start each test on a clean URL.
+  window.history.replaceState(null, '', '/');
+});
 
 const now = Date.now();
 const row = (id: string, home: string, away: string, league: string, location = 'Hostivař') => ({
