@@ -30,7 +30,13 @@ import {
   focusRing,
   StorageAvatar as Avatar,
 } from '@fh/ui';
-import { isMatchGenuinelyLive } from '@fh/schema';
+import {
+  isMatchGenuinelyLive,
+  staffPersonLabel,
+  STAFF_ROLE_LABEL_CS,
+  timelinePersonName,
+  timelineStaffRole,
+} from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
 import { IMAGE_SIZE } from '@fh/runtime-urls';
 import { supabase } from '../lib/supabase';
@@ -168,6 +174,17 @@ export function MatchDetailView({
     loaded: timelineLoaded,
     clockReady: clockLoaded,
   });
+
+  /**
+   * spec-coach-card-name-in-match-report D-5: a card given to staff names the role,
+   * "Kraus Jaroslav (trenér)"; any other row keeps the text it showed before.
+   */
+  const timelinePersonLabel = (ev: { type?: string; playerName?: string | null; event?: unknown } | undefined, fallback: string): string => {
+    const role = ev ? timelineStaffRole(ev) : null;
+    return role
+      ? staffPersonLabel(timelinePersonName(ev?.playerName), role, t(`operator.events.staffRole.${role}`, STAFF_ROLE_LABEL_CS[role]))
+      : fallback;
+  };
 
   const isUnknownPlayer = (label?: string | null): boolean => {
     if (!label) return true;
@@ -492,10 +509,16 @@ export function MatchDetailView({
     const raw = String(event.playerName).trim();
     const hasDash = raw.includes(' - ');
     const jerseyPart = hasDash ? raw.split(' - ')[0].trim() : null;
-    const namePart = hasDash ? raw.split(' - ')[1].trim() : raw;
+    const namePart = hasDash ? raw.split(' - ')[1].trim() : timelinePersonName(raw);
 
     const isEventGuest = isGuestSide(event.side);
-    const sidePlayers = isEventGuest ? lineup.guest : lineup.home;
+    // spec-coach-card-name-in-match-report: a staff card opens the coach, a player card a
+    // player — match 80032 has a coach and a player of the same name on one side.
+    const sideAll = isEventGuest ? lineup.guest : lineup.home;
+    const staffCard = timelineStaffRole(event) !== null;
+    const sidePlayers = sideAll.filter((p) => p.isCoach === staffCard).length > 0
+      ? sideAll.filter((p) => p.isCoach === staffCard)
+      : sideAll;
     const nameLower = namePart ? namePart.toLowerCase().trim() : '';
 
     // Prioritize name matches so players sharing jersey numbers are accurately identified
@@ -764,7 +787,7 @@ export function MatchDetailView({
                           }}
                         />
                         <Typography variant="body2" sx={{ fontWeight: 800, color: 'common.white', fontSize: '0.85rem' }}>
-                          {s.player || 'Hráč'} <Typography component="span" sx={{ color: 'text.secondary', fontSize: '0.78rem' }}>({teamName})</Typography>
+                          {timelinePersonLabel(events?.find((e: any) => e._id === s.id) ?? { type: 'card', playerName: s.player }, s.player || 'Hráč')} <Typography component="span" sx={{ color: 'text.secondary', fontSize: '0.78rem' }}>({teamName})</Typography>
                         </Typography>
                       </Box>
                       <Chip
@@ -1038,7 +1061,7 @@ export function MatchDetailView({
                 tone={isGoal ? 'goal' : ev.type === 'card' ? 'card' : 'info'}
                 icon={isGoal ? <FhIcon name="goal" sx={{ fontSize: 'inherit' }} /> : ev.type === 'card' ? <FhIcon name="card" sx={{ fontSize: 'inherit' }} /> : <FhIcon name="injury" sx={{ fontSize: 'inherit' }} />}
                 title={`${label} ${ev.minute ? `${ev.minute}' ` : ''}— ${side ?? ''}`}
-                subtitle={ev.playerName ?? ''}
+                subtitle={timelinePersonLabel(ev, ev.playerName ?? '')}
               />
             </Box>
           );
