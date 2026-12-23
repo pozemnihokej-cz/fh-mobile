@@ -37,6 +37,8 @@ vi.mock('@fh/auth', () => ({
 
 const mockMatch = vi.hoisted(() => ({ current: null as any }));
 
+// The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
 // Convex hooks are not the subject of this test; return mockMatch when
 // querying a match and an empty array for events / rosters.
 vi.mock('convex/react', () => ({

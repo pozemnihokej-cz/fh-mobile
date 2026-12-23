@@ -4,9 +4,16 @@
 // binds a different expect instance, so toBeInTheDocument stays "Invalid Chai
 // property"). The manual extend below is the reliable form and fixes every
 // component test that uses jest-dom matchers (incl. the pre-existing routing.test).
-import { expect, afterEach } from 'vitest';
+import net from 'node:net';
+import { expect, afterAll, afterEach } from 'vitest';
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
 import { cleanup, configure as configureTestingLibrary } from '@testing-library/react';
+import { installNetworkGuard } from '@fh/config/src/testing/network-guard';
+
+// A unit test never reaches the network. First, so that its check runs after every other afterEach hook (Vitest runs
+// them in reverse order).
+installNetworkGuard({ net, afterEach, afterAll });
+
 expect.extend(jestDomMatchers);
 
 // PRD-055: this project's vitest config does not enable `globals`, so
