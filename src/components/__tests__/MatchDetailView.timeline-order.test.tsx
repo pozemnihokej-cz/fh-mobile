@@ -20,6 +20,12 @@ const fx = vi.hoisted(() => ({
   status: 'completed',
 }));
 
+// The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
+vi.mock('../../lib/supabase', () => ({ supabase: {
+  from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: [] }) }) }),
+  rpc: () => Promise.resolve({ data: [], error: null }),
+} }));
 vi.mock('convex/react', () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === 'skip') return undefined;

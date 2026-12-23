@@ -9,6 +9,8 @@ const queryState = vi.hoisted(() => ({
   roster: null as any,
 }));
 
+// The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
 vi.mock('convex/react', () => ({
   useQuery: (_fn: any, args: any) => {
     if (args?.matchId) return queryState.roster;

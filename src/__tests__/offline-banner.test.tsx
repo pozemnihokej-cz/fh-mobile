@@ -41,6 +41,11 @@ vi.mock('../lib/fanPrefsClient', () => ({
     clear: async () => undefined,
   }),
 }));
+// The app reads its analytics id from Supabase on mount; none is set here (a unit test never reaches the network).
+vi.mock('../lib/analytics', async (original) => ({
+  ...(await original<typeof import('../lib/analytics')>()),
+  fetchFanAnalyticsConfig: async () => null,
+}));
 vi.mock('@fh/auth', () => ({
   useAuth: () => ({ isAuthenticated: false, token: null, user: null }),
 }));

@@ -5,6 +5,8 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { i18n } from '@fh/i18n';
 
 const fx = vi.hoisted(() => ({ events: [] as any[], scoreboard: null as any }));
+// The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
 vi.mock('convex/react', () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === 'skip') return undefined;
