@@ -34,6 +34,12 @@ import { useTenantContext } from './TenantContext';
 import { useFanPreferences } from '../lib/useFanPreferences';
 import { useNearestVenue } from '../hooks/useNearestVenue';
 import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
+import { useBroadcastStarts, usePlayerSeason } from '../hooks/usePlayerSeason';
+import { PlayerFilter } from '../components/PlayerFilter';
+import { PlayerMatchEvents, PlayerSummary } from '../components/PlayerEvents';
+import { playableSecond } from '../lib/playerSeason';
+import type { PlayerEvent } from '../lib/adapters/playerMatches';
+import { isUuidShaped } from '../lib/matchReadId';
 import { fanMatchFilterFacts } from '../lib/matchListFilters';
 import {
   DEFAULT_DAYS_FORWARD,
@@ -163,10 +169,29 @@ export default function MatchesPage(): JSX.Element {
       initialFromDay !== null ? daysBetween(initialFromDay, todayAnchor) : 0,
     ),
   );
-  const fromDate = useMemo(
-    () => matchListFromDate(todayAnchor, pastWindowDays),
-    [todayAnchor, pastWindowDays],
+
+  // spec-fan-match-list-player-filter: the chosen player (`persons.id`) and that player's season. While a player is
+  // chosen the list has no date window (D-6); when the season cannot be read, the default list stays (D-12).
+  const [playerId, setPlayerId] = useState<string | null>(() => {
+    const saved = initialLink ? initialLink.player : sessionFilters?.playerId;
+    return typeof saved === 'string' && isUuidShaped(saved) ? saved : null;
+  });
+  const [pickedPlayer, setPickedPlayer] = useState<{ id: string; name: string } | null>(null);
+  const [playerNotFound, setPlayerNotFound] = useState(false);
+  const player = usePlayerSeason(tenantId, playerId);
+  const playerSeason = player.season;
+  const playerScoped = playerId !== null && player.status !== 'error';
+  const playerMatches = useMemo(
+    () => (playerSeason ? new Map(playerSeason.matches.map((m) => [m.matchId, m])) : null),
+    [playerSeason],
   );
+  const firstPlayerMatch = playerSeason?.matches.at(-1)?.date ?? null;
+
+  const fromDate = useMemo(() => {
+    // The season reaches further back than the window; the window itself is not widened by it.
+    const seasonDays = firstPlayerMatch === null ? 0 : daysBetween(startOfDay(firstPlayerMatch), todayAnchor);
+    return matchListFromDate(todayAnchor, Math.max(pastWindowDays, seasonDays));
+  }, [todayAnchor, pastWindowDays, firstPlayerMatch]);
 
   const matches = useQuery(
     api.functions.matches.list,
@@ -188,7 +213,8 @@ export default function MatchesPage(): JSX.Element {
   const [selectedTeams, setSelectedTeams] = useState<string[]>(() =>
     restoreSelection(sessionFilters?.selectedTeams, sessionFilters?.selectedTeam),
   );
-  const isFiltered = selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0;
+  const isFiltered =
+    selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0 || playerId !== null;
   const [daysBack, setDaysBack] = useState<number>(sessionFilters?.daysBack ?? 0);
   const [daysForward, setDaysForward] = useState<number>(sessionFilters?.daysForward ?? DEFAULT_DAYS_FORWARD);
 
@@ -198,7 +224,7 @@ export default function MatchesPage(): JSX.Element {
 
   // The filters the reset-on-change effect below last saw. A view restored from the URL primes it, so restoring
   // filters does not also wipe the restored date window.
-  const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams });
+  const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams, playerId });
 
   // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded. `syncedKeyRef` holds the
   // owned parameters the screen already reflects (applied, or written by the page itself), so the page never
@@ -213,6 +239,12 @@ export default function MatchesPage(): JSX.Element {
     const today = startOfDay(Date.now());
     const link = readMatchListView(searchParams, today);
     if (!link) return; // no list parameter: the current view stays, the writer mirrors it
+    // A linked player comes first: the season decides which rows load, and those rows name the other filters.
+    if (player.status !== 'unknown' && (link.player ?? null) !== playerId) {
+      setPlayerId(link.player ?? null);
+      return;
+    }
+    if (player.status === 'loading') return;
     const fromDay = link.from ? parseLocalDay(link.from) : null;
     if (fromDay !== null && daysBetween(fromDay, today) > pastWindowDays) {
       // The fetch floor does not reach `from` yet: widen it and apply once the wider window has loaded.
@@ -235,6 +267,7 @@ export default function MatchesPage(): JSX.Element {
       selectedVenue: filters.venue,
       selectedLeagues: filters.leagues,
       selectedTeams: filters.teams,
+      playerId,
     };
     setSelectedVenue(filters.venue);
     setSelectedLeagues(filters.leagues);
@@ -244,7 +277,16 @@ export default function MatchesPage(): JSX.Element {
     syncedKeyRef.current = urlKey;
     applyVersionRef.current += 1;
     setApplyVersion(applyVersionRef.current);
-  }, [urlKey, searchParams, matches, pastWindowDays]);
+  }, [urlKey, searchParams, matches, pastWindowDays, player.status, playerId]);
+
+  // D-7: a player this tenant does not have (a link, or an older session) leads to the list without a player — once
+  // the rest of the link has been applied, so the address is not read again.
+  useEffect(() => {
+    if (player.status !== 'unknown') return;
+    if (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now()))) return;
+    setPlayerId(null);
+    setPlayerNotFound(true);
+  }, [player.status, urlKey, searchParams, applyVersion]);
 
   // Persist pagination & filter state to session storage
   useEffect(() => {
@@ -260,6 +302,7 @@ export default function MatchesPage(): JSX.Element {
           selectedTeams,
           selectedLeague: undefined,
           selectedTeam: undefined,
+          playerId,
           daysBack,
           daysForward,
           pastWindowDays,
@@ -268,7 +311,7 @@ export default function MatchesPage(): JSX.Element {
     } catch {
       // sessionStorage unavailable
     }
-  }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, daysBack, daysForward, pastWindowDays]);
+  }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, playerId, daysBack, daysForward, pastWindowDays]);
 
   // Track window scroll continuously
   useEffect(() => {
@@ -299,9 +342,10 @@ export default function MatchesPage(): JSX.Element {
     if (
       prev.selectedVenue !== selectedVenue ||
       !sameSelection(prev.selectedLeagues, selectedLeagues) ||
-      !sameSelection(prev.selectedTeams, selectedTeams)
+      !sameSelection(prev.selectedTeams, selectedTeams) ||
+      prev.playerId !== playerId
     ) {
-      prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams };
+      prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams, playerId };
       setDaysBack(0);
       setDaysForward(DEFAULT_DAYS_FORWARD);
       try {
@@ -316,6 +360,7 @@ export default function MatchesPage(): JSX.Element {
             selectedTeams,
             selectedLeague: undefined,
             selectedTeam: undefined,
+            playerId,
             daysBack: 0,
             daysForward: 7,
             scrollY: 0,
@@ -326,7 +371,7 @@ export default function MatchesPage(): JSX.Element {
         // sessionStorage unavailable
       }
     }
-  }, [selectedVenue, selectedLeagues, selectedTeams, sessionKey, applyVersion]);
+  }, [selectedVenue, selectedLeagues, selectedTeams, playerId, sessionKey, applyVersion]);
 
   // spec-sport-operator-match-list-filters: the venue, competition and team options come from
   // the filter module Sport Live shares with Sport Operator (`@fh/schema`), one fact record per
@@ -368,9 +413,12 @@ export default function MatchesPage(): JSX.Element {
     if (!matches) return [];
     const filters = { venue: selectedVenue, leagues: selectedLeagues, teams: selectedTeams };
     return (matches as MatchCardData[]).filter(
-      (m) => m.status !== 'cancelled' && matchPassesMultiListFilters(fanMatchFilterFacts(m), filters),
+      (m) =>
+        m.status !== 'cancelled' &&
+        (!playerMatches || playerMatches.has(m.supabaseId)) &&
+        matchPassesMultiListFilters(fanMatchFilterFacts(m), filters),
     );
-  }, [matches, selectedVenue, selectedLeagues, selectedTeams]);
+  }, [matches, selectedVenue, selectedLeagues, selectedTeams, playerMatches]);
 
   // Group into timeline days (oldest revealed past day at top, future at bottom)
   const timeline = useMemo(() => {
@@ -382,6 +430,21 @@ export default function MatchesPage(): JSX.Element {
       const arr = byDay.get(dayKey);
       if (arr) arr.push(m);
       else byDay.set(dayKey, [m]);
+    }
+
+    // D-6: a player's season is listed whole, newest first; there is nothing more to reveal.
+    if (playerMatches) {
+      return {
+        days: [...byDay.entries()]
+          .map(([dayKey, items]) => ({ dayKey, items: items.sort((a, b) => b.date - a.date) }))
+          .sort((a, b) => b.dayKey - a.dayKey),
+        earliestPastDay: null as number | null,
+        nextPastDayKey: null as number | null,
+        nextFutureDayKey: null as number | null,
+        hasPastMatches: false,
+        hasFutureMatches: false,
+        totalCount: filteredMatches.length,
+      };
     }
 
     // Past days (days strictly before today) sorted newest to oldest
@@ -418,11 +481,17 @@ export default function MatchesPage(): JSX.Element {
       hasFutureMatches: allFutureKeys.length > 0,
       totalCount: filteredMatches.length,
     };
-  }, [filteredMatches, daysBack, daysForward]);
+  }, [filteredMatches, daysBack, daysForward, playerMatches]);
 
   // spec-match-list-youtube-stream-badge D4/D6: one batched stream read for the cards on screen.
   const visibleMatches = useMemo(() => timeline.days.flatMap((day) => day.items), [timeline.days]);
   const streamFacts = useMatchStreamBadges(tenantId, visibleMatches);
+  // Spec-AC-05: one read of the recordings for all the player's matches that have a goal or a card.
+  const eventMatchIds = useMemo(
+    () => (playerSeason?.matches ?? []).filter((m) => m.events.length > 0).map((m) => m.matchId),
+    [playerSeason],
+  );
+  const broadcasts = useBroadcastStarts(tenantId, eventMatchIds);
 
   // spec-fan-match-list-share-link D-1/D-3: the owned parameters that reproduce the screen, and the writer that keeps
   // the address equal to them on every filter, window step and reset (replace — never a new history entry).
@@ -435,11 +504,12 @@ export default function MatchesPage(): JSX.Element {
         teams: selectedTeams,
         earliestPastDay: timeline.earliestPastDay,
         daysForward,
+        playerId,
       },
       (matches as MatchCardData[]).filter((m) => m.status !== 'cancelled'),
       startOfDay(Date.now()),
     ).toString();
-  }, [matches, selectedVenue, selectedLeagues, selectedTeams, timeline.earliestPastDay, daysForward]);
+  }, [matches, selectedVenue, selectedLeagues, selectedTeams, timeline.earliestPastDay, daysForward, playerId]);
   useEffect(() => {
     if (viewSearch === null || applyVersion !== applyVersionRef.current) return;
     // An incoming URL view not applied yet (the rows it needs are still loading) is not overwritten.
@@ -471,7 +541,8 @@ export default function MatchesPage(): JSX.Element {
   // dated link counts while its rows still load; once they have, the applied window decides.
   const linkedWindow = matches === undefined ? readMatchListView(searchParams, todayAnchor) : null;
   const isWindowOpen =
-    daysBack > 0 || daysForward !== DEFAULT_DAYS_FORWARD || Boolean(linkedWindow?.from || linkedWindow?.to);
+    !playerScoped &&
+    (daysBack > 0 || daysForward !== DEFAULT_DAYS_FORWARD || Boolean(linkedWindow?.from || linkedWindow?.to));
 
   const pageRef = useRef<HTMLDivElement>(null);
   /** Back to the default window: filters and every parameter but `from` / `to` stay. */
@@ -515,7 +586,7 @@ export default function MatchesPage(): JSX.Element {
   // Restore scroll position when returning from match detail
   const didRestoreScroll = useRef(false);
   useEffect(() => {
-    if (matches === undefined || timeline.days.length === 0 || didRestoreScroll.current) return;
+    if (matches === undefined || player.status === 'loading' || timeline.days.length === 0 || didRestoreScroll.current) return;
 
     try {
       const raw = sessionStorage.getItem(sessionKey);
@@ -540,9 +611,10 @@ export default function MatchesPage(): JSX.Element {
     } catch {
       // noop
     }
-  }, [matches, timeline.days.length, sessionKey]);
+  }, [matches, player.status, timeline.days.length, sessionKey]);
 
-  const handleMatchClick = (m: MatchCardData) => {
+  /** Before a match detail opens: the view and the place in it, for the way back. */
+  const rememberPlace = (m: MatchCardData) => {
     try {
       const currentRaw = sessionStorage.getItem(sessionKey);
       const prevObj = currentRaw ? JSON.parse(currentRaw) : {};
@@ -555,6 +627,7 @@ export default function MatchesPage(): JSX.Element {
           selectedTeams,
           selectedLeague: undefined,
           selectedTeam: undefined,
+          playerId,
           daysBack,
           daysForward,
           scrollY: window.scrollY,
@@ -564,7 +637,22 @@ export default function MatchesPage(): JSX.Element {
     } catch {
       // noop
     }
-    navigate(m.supabaseId);
+  };
+  const handleMatchClick = (m: MatchCardData) => {
+    rememberPlace(m);
+    navigate(playerMatches ? `${m.supabaseId}?player=${playerId}` : m.supabaseId);
+  };
+  /** The match detail with the video at the event, or null when the event has no place in the recording. */
+  const eventLink = (matchId: string, event: PlayerEvent): string | null =>
+    playableSecond(event.at, broadcasts.byMatch.get(matchId)) === null
+      ? null
+      : `${matchId}?player=${playerId}&event=${event.at}`;
+
+  const clearFilters = () => {
+    setSelectedVenue('all');
+    setSelectedLeagues([]);
+    setSelectedTeams([]);
+    setPlayerId(null);
   };
 
   return (
@@ -680,7 +768,7 @@ export default function MatchesPage(): JSX.Element {
         <Box sx={{ mb: 2.5 }}>
           <Grid container spacing={1.25} alignItems="center">
             {/* 1. Venue Filter */}
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete<VenueOption, false, boolean, false>
                 id="venue-filter-autocomplete"
                 data-testid="venue-filter-autocomplete"
@@ -764,7 +852,7 @@ export default function MatchesPage(): JSX.Element {
             </Grid>
 
             {/* 2. League / Competition Filter */}
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete<string, true, boolean, false>
                 id="league-filter-autocomplete"
                 data-testid="league-filter-autocomplete"
@@ -860,7 +948,7 @@ export default function MatchesPage(): JSX.Element {
             </Grid>
 
             {/* 3. Team Filter */}
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete<string, true, boolean, false>
                 id="team-filter-autocomplete"
                 data-testid="team-filter-autocomplete"
@@ -954,6 +1042,27 @@ export default function MatchesPage(): JSX.Element {
                 sx={{ ...focusRing(theme) }}
               />
             </Grid>
+
+            {/* 4. Player Filter */}
+            <Grid item xs={12} sm={6} md={3}>
+              <PlayerFilter
+                tenantId={tenantId}
+                value={
+                  playerId === null
+                    ? null
+                    : {
+                        id: playerId,
+                        name:
+                          playerSeason?.name ??
+                          (pickedPlayer?.id === playerId ? pickedPlayer.name : player.status === 'error' ? 'Vybraný hráč' : 'Načítám hráče…'),
+                      }
+                }
+                onChange={(next) => {
+                  setPickedPlayer(next);
+                  setPlayerId(next?.id ?? null);
+                }}
+              />
+            </Grid>
           </Grid>
 
           {/* Quick chip for nearest venue & Reset filters button */}
@@ -994,16 +1103,8 @@ export default function MatchesPage(): JSX.Element {
                 <Chip
                   label="Zrušit filtry"
                   size="small"
-                  onDelete={() => {
-                    setSelectedVenue('all');
-                    setSelectedLeagues([]);
-                    setSelectedTeams([]);
-                  }}
-                  onClick={() => {
-                    setSelectedVenue('all');
-                    setSelectedLeagues([]);
-                    setSelectedTeams([]);
-                  }}
+                  onDelete={clearFilters}
+                  onClick={clearFilters}
                   sx={{
                     fontWeight: 800,
                     fontSize: '0.75rem',
@@ -1025,8 +1126,25 @@ export default function MatchesPage(): JSX.Element {
           )}
         </Box>
 
+        {playerSeason && <PlayerSummary season={playerSeason} />}
+        {player.status === 'error' && (
+          <Alert
+            data-testid="player-error"
+            severity="error"
+            variant="outlined"
+            sx={{ mb: 2, color: 'common.white', alignItems: 'center' }}
+            action={
+              <Button color="inherit" onClick={player.retry} sx={{ minHeight: 44, whiteSpace: 'nowrap', fontWeight: 800, ...focusRing(theme) }}>
+                Zkusit znovu
+              </Button>
+            }
+          >
+            Zápasy hráče se nepodařilo načíst. Seznam níže ukazuje všechny zápasy.
+          </Alert>
+        )}
+
         <AsyncBoundary
-          loading={matches === undefined}
+          loading={matches === undefined || player.status === 'loading'}
           isEmpty={timeline.totalCount === 0}
           skeleton={
             <Grid container spacing={1.5} alignItems="stretch">
@@ -1055,7 +1173,9 @@ export default function MatchesPage(): JSX.Element {
               icon={<FhIcon name="hockey" sx={{ fontSize: 44 }} />}
               title="Žádné zápasy"
               description={
-                isFiltered
+                playerSeason?.matches.length === 0
+                  ? 'Hráč v této sezoně není na soupisce žádného zápasu.'
+                  : isFiltered
                   ? 'Pro zvolenou kombinaci filtrů se nekonají žádné zápasy.'
                   : 'Zatím nejsou naplánovány žádné zápasy.'
               }
@@ -1064,7 +1184,7 @@ export default function MatchesPage(): JSX.Element {
         >
           <Box>
             {/* Pull in / reveal previous past day button */}
-            {canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate) && (
+            {!playerMatches && canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate) && (
               <Box
                 data-testid="match-list-pull-previous"
                 onClick={revealEarlier}
@@ -1098,7 +1218,7 @@ export default function MatchesPage(): JSX.Element {
                 }}
               >
                 <FhIcon name="expandLess" inline sx={{ fontSize: '1.1rem', color: 'primary.main' }} />
-                <span>Donačíst předchozí zápasy ({formatDayHeader(timeline.nextPastDayKey)})</span>
+                <span>Donačíst předchozí zápasy ({formatDayHeader(timeline.nextPastDayKey!)})</span>
               </Box>
             )}
 
@@ -1157,6 +1277,14 @@ export default function MatchesPage(): JSX.Element {
                         }}
                         onClick={() => handleMatchClick(m)}
                       />
+                      {playerMatches?.get(m.supabaseId) && (
+                        <PlayerMatchEvents
+                          match={playerMatches.get(m.supabaseId)!}
+                          linkFor={(event) => eventLink(m.supabaseId, event)}
+                          noVideo={broadcasts.status === 'ready' && !broadcasts.byMatch.has(m.supabaseId)}
+                          onOpen={() => rememberPlace(m)}
+                        />
+                      )}
                     </Grid>
                   ))}
                 </Grid>
@@ -1206,6 +1334,18 @@ export default function MatchesPage(): JSX.Element {
         </AsyncBoundary>
       </Container>
 
+      <Snackbar
+        open={playerNotFound}
+        autoHideDuration={6000}
+        onClose={(_, reason) => reason !== 'clickaway' && setPlayerNotFound(false)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        // Above the bottom navigation, not over it.
+        sx={{ bottom: { xs: 72, sm: 80 } }}
+      >
+        <Alert severity="info" variant="filled" role="status" sx={{ width: '100%', fontWeight: 700 }}>
+          Hráč z odkazu nebyl nalezen.
+        </Alert>
+      </Snackbar>
       <Snackbar
         open={copyNotice.open}
         autoHideDuration={copyNotice.kind === 'error' ? 4000 : 2000}
