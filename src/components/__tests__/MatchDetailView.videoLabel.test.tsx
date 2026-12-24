@@ -112,6 +112,7 @@ describe('TEST-001 (Spec-AC-01): the chip says what the list badge says', () => 
     ['in play, broadcast already ended', PLAYING, { started: true, ended: true }, finalQuarter(5), [], 'ZÁZNAM'],
     ['in play, broadcast not started', PLAYING, { started: false, ended: false }, finalQuarter(5), [], 'NAPLÁNOVÁNO'],
     ['awaiting closure, no recorded end', PLAYING, { started: true, ended: false }, finalQuarter(40), [], 'ZÁZNAM'],
+    ['two halves: over after the second', { ...PLAYING, config: { partType: 'H' } }, { started: true, ended: false }, { ...finalQuarter(40), phase: '2H' }, [], 'ZÁZNAM'],
     ['shoot-out in play', PLAYING, { started: true, ended: false }, so, [], 'ŽIVĚ'],
     ['shoot-out decided', PLAYING, { started: true, ended: false }, so, winner, 'ZÁZNAM'],
     ['scheduled', SCHEDULED, { started: false, ended: false }, null, [], 'NAPLÁNOVÁNO'],
