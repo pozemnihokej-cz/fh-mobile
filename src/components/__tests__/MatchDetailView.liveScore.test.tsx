@@ -21,6 +21,8 @@ const fx = vi.hoisted(() => ({
   scoreboard: undefined as any,
 }));
 
+// The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
 vi.mock('convex/react', () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === 'skip') return undefined;

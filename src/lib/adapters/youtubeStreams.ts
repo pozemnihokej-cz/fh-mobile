@@ -41,11 +41,6 @@ export function buildYoutubeEmbedUrl(broadcastId: string): string {
   return `https://www.youtube.com/embed/${broadcastId}`;
 }
 
-export function isPublicYoutubeStreamLive(stream: PublicMatchYoutubeStream): boolean {
-  const liveStatus: PublicYoutubeStatus = 'live';
-  return stream.status === liveStatus;
-}
-
 /** Sanitize one RPC row into canonical watch/embed URLs, or reject if invalid. */
 export function sanitizePublicYoutubeStreamRow(raw: unknown): PublicMatchYoutubeStream | null {
   if (!raw || typeof raw !== 'object') return null;

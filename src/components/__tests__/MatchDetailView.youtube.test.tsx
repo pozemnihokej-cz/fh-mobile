@@ -49,7 +49,7 @@ vi.mock('@fh/ui', async (importOriginal) => {
     useTimeline: () => ({
       events: [],
       derivedState: { score: { home: 0, away: 0 }, activeSuspensions: [] },
-      loaded: false,
+      loaded: true,
     }),
     useLiveMatchClock: () => ({
       time: 0,
@@ -114,13 +114,16 @@ describe('TEST-004 (Spec-AC-02, Spec-AC-06): MatchDetailView YouTube stream prev
   it('renders embedded iframe, localized status, and safe YouTube link above tabs on default timeline tab without duplicating in overview', async () => {
     vi.stubEnv('PROD', false);
     setupMatch();
+    // One row answers both reads: the video (`status`) and the stream facts (`started` / `ended`).
     rpcMock.mockResolvedValue({
       data: [
         {
           match_id: MATCH_ID,
           broadcast_id: 'ytLiveAbc123',
           youtube_url: 'https://www.youtube.com/watch?v=ytLiveAbc123',
-          status: 'live',
+          status: 'ready',
+          started: true,
+          ended: false,
         },
       ],
       error: null,
@@ -137,7 +140,7 @@ describe('TEST-004 (Spec-AC-02, Spec-AC-06): MatchDetailView YouTube stream prev
     expect(iframe.getAttribute('src')).toBe('https://www.youtube.com/embed/ytLiveAbc123');
     expect(iframe.getAttribute('loading')).toBe('lazy');
 
-    expect(screen.getByTestId('match-youtube-status').textContent).toBe('ŽIVĚ');
+    expect((await screen.findByTestId('match-youtube-status')).textContent).toBe('ŽIVĚ');
 
     const link = screen.getByTestId('match-youtube-open');
     expect(link.getAttribute('href')).toBe('https://www.youtube.com/watch?v=ytLiveAbc123');

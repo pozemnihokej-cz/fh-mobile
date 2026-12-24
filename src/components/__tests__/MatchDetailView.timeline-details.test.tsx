@@ -6,6 +6,8 @@ import { i18n } from '@fh/i18n';
 
 const fx = vi.hoisted(() => ({ events: [] as any[], scoreboard: null as any }));
 // The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+// The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
 vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
 vi.mock('convex/react', () => ({
   useQuery: (ref: string, args: unknown) => {
