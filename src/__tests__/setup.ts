@@ -33,6 +33,19 @@ afterEach(() => new Promise<void>((resolve) => { realSetImmediate(() => resolve(
 // default 1 s for findBy* / waitFor, so those wait up to 5 s there; locally they keep 1 s.
 if (process.env.CI) configureTestingLibrary({ asyncUtilTimeout: 5_000 });
 
+// jsdom brings its own AbortSignal, and from Node 24 (undici 7) Node's Request refuses a signal that is not Node's own:
+// every React Router navigation in a test then fails with "Expected signal to be an instance of AbortSignal". Hand the
+// signal over after construction instead. Vitest 4 bridges this itself; drop this when the package moves to it. Browsers
+// have one implementation of both, so the app is not affected.
+const NodeRequest = globalThis.Request;
+globalThis.Request = class extends NodeRequest {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    const { signal, ...rest } = init ?? {};
+    super(input, rest);
+    if (signal) Object.defineProperty(this, 'signal', { value: signal });
+  }
+};
+
 import { initI18n } from '@fh/i18n';
 
 // CHANGE-055: i18n must be initialized before any component that calls
