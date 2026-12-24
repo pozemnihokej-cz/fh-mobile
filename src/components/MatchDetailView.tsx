@@ -59,12 +59,15 @@ import { completedFanScore, isFanSingleTeam, liveFanScore } from '../lib/matchRe
 import { buildMatchListHref, googleMapsDirectionsHref } from '../lib/matchListDeepLink';
 import { useTenantContext } from '../routes/TenantContext';
 import { childReadMatchId } from '../lib/matchReadId';
-import { isPublicYoutubeStreamLive } from '../lib/adapters/youtubeStreams';
 import { useMatchYoutubeStream } from '../hooks/useMatchYoutubeStreams';
+import { useMatchDetailStreamState } from '../hooks/useMatchDetailStreamState';
 import { useBroadcastStarts, usePlayerSeason } from '../hooks/usePlayerSeason';
 import { playableSecond, playerEventLabel } from '../lib/playerSeason';
 import { eventChipRowSx, PlayerEventChip } from './PlayerEvents';
 import { useTranslation } from '@fh/i18n';
+
+/** spec-fan-detail-video-label D-4: the chip's existing text for each state of the shared stream rule. */
+const VIDEO_LABEL_KEY = { recording: 'complete', live: 'live', planned: 'scheduled' } as const;
 
 export function MatchDetailView({
   matchId,
@@ -131,6 +134,12 @@ export function MatchDetailView({
     cornerTime,
   } = useLiveMatchClock(canonicalMatchId, matchConfig);
   const { events, derivedState, loaded: timelineLoaded } = useTimeline(canonicalMatchId, timelineElapsed);
+  const streamState = useMatchDetailStreamState(
+    tenantId,
+    youtubeStream && canonicalMatchId ? canonicalMatchId : null,
+    match as { status: string; startedAt?: number | null } | null | undefined,
+    timelineLoaded ? (events ?? []) : undefined,
+  );
 
   // spec-fan-match-list-player-filter D-8..D-10: where the recording starts and which events lie inside it.
   const videoMatchIds = useMemo(
@@ -660,7 +669,7 @@ export function MatchDetailView({
 
       {/* Visible YouTube stream preview + click-through (test-gated) */}
       {youtubeStream && (() => {
-        const isStreamLive = isPublicYoutubeStreamLive(youtubeStream);
+        const isStreamLive = streamState === 'live';
         return (
         <Box ref={videoRef} data-testid="match-youtube-preview" sx={{ mb: 3 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
@@ -671,26 +680,28 @@ export function MatchDetailView({
               <FhIcon name="youtube" inline sx={{ color: 'error.main' }} />
               {t('fanYoutube.sectionTitle')}
             </Typography>
-            <Chip
-              data-testid="match-youtube-status"
-              size="small"
-              label={t(`fanYoutube.status.${youtubeStream.status}`)}
-              sx={{
-                height: 22,
-                fontWeight: 900,
-                fontSize: '0.68rem',
-                letterSpacing: '0.04em',
-                bgcolor: isStreamLive
-                  ? alpha(theme.palette.error.main, 0.2)
-                  : alpha(theme.palette.common.white, 0.1),
-                color: isStreamLive ? 'error.light' : 'common.white',
-                border: `1px solid ${
-                  isStreamLive
-                    ? alpha(theme.palette.error.main, 0.45)
-                    : alpha(theme.palette.common.white, 0.15)
-                }`,
-              }}
-            />
+            {streamState && (
+              <Chip
+                data-testid="match-youtube-status"
+                size="small"
+                label={t(`fanYoutube.status.${VIDEO_LABEL_KEY[streamState]}`)}
+                sx={{
+                  height: 22,
+                  fontWeight: 900,
+                  fontSize: '0.68rem',
+                  letterSpacing: '0.04em',
+                  bgcolor: isStreamLive
+                    ? alpha(theme.palette.error.main, 0.2)
+                    : alpha(theme.palette.common.white, 0.1),
+                  color: isStreamLive ? 'error.light' : 'common.white',
+                  border: `1px solid ${
+                    isStreamLive
+                      ? alpha(theme.palette.error.main, 0.45)
+                      : alpha(theme.palette.common.white, 0.15)
+                  }`,
+                }}
+              />
+            )}
           </Box>
 
           <Paper

@@ -20,6 +20,8 @@ import { MATCH_LIVE_WINDOW_MS } from '@fh/schema';
 
 const queryState = vi.hoisted(() => ({ match: null as any }));
 
+// The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
 vi.mock('convex/react', () => ({ useQuery: () => queryState.match }));
 vi.mock('@convex/_generated/api', () => ({
   api: { functions: { matches: { getBySupabaseId: 'matches.getBySupabaseId' } } },

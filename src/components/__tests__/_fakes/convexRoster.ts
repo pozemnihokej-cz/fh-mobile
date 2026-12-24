@@ -23,15 +23,19 @@ export type Row = Record<string, unknown>;
 
 export const MATCH_FN = 'functions/matches:getBySupabaseId';
 export const ROSTER_FN = 'functions/roster:list';
+export const LIVE_STATE_FN = 'functions/matchControl:getLiveState';
 
 export const convexFake: {
   match: unknown;
   rosterResult: unknown;
+  /** The stored `liveMatchState` row; null = none, undefined = not delivered yet. */
+  liveState: unknown;
   calls: Array<{ name: string; args: unknown }>;
   httpCalls: Array<{ name: string; args: unknown }>;
 } = {
   match: undefined,
   rosterResult: undefined,
+  liveState: null,
   calls: [],
   httpCalls: [],
 };
@@ -46,6 +50,7 @@ export async function runRosterList(storedMatchPlayers: Row[], matchId: string):
 export function resetConvexFake(): void {
   convexFake.match = undefined;
   convexFake.rosterResult = undefined;
+  convexFake.liveState = null;
   convexFake.calls = [];
   convexFake.httpCalls = [];
 }
@@ -57,6 +62,7 @@ export function useQueryFake(ref: unknown, args: unknown): unknown {
   convexFake.calls.push({ name, args });
   if (name === MATCH_FN) return convexFake.match;
   if (name === ROSTER_FN) return convexFake.rosterResult;
+  if (name === LIVE_STATE_FN) return convexFake.liveState;
   throw new Error(`convexFake: unexpected Convex query ${name}`);
 }
 

@@ -20,6 +20,8 @@ const fx = vi.hoisted(() => ({
 }));
 
 // The lineup's fallback read goes to Convex over HTTP; no match here has one (a unit test never reaches the network).
+// The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
 vi.mock('convex/browser', () => ({ ConvexHttpClient: class { query = async () => []; } }));
 vi.mock('../../lib/supabase', () => ({ supabase: {
   from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: [] }) }) }),
