@@ -467,6 +467,36 @@ export default function MatchesPage(): JSX.Element {
     }
   };
 
+  // spec-fan-match-list-window-reset (ISSUE-369): "Aktuálně" shows whenever the date window is not the default one. A
+  // dated link counts while its rows still load; once they have, the applied window decides.
+  const linkedWindow = matches === undefined ? readMatchListView(searchParams, todayAnchor) : null;
+  const isWindowOpen =
+    daysBack > 0 || daysForward !== DEFAULT_DAYS_FORWARD || Boolean(linkedWindow?.from || linkedWindow?.to);
+
+  const pageRef = useRef<HTMLDivElement>(null);
+  /** Back to the default window: filters and every parameter but `from` / `to` stay. */
+  const resetWindow = () => {
+    setDaysBack(0);
+    setDaysForward(DEFAULT_DAYS_FORWARD);
+    const next = new URLSearchParams(searchParams);
+    next.delete('from');
+    next.delete('to');
+    // The new address is the page's own, not an incoming link. A link still waiting for its rows stays pending, so
+    // its filters are applied when they arrive.
+    if (urlKey === syncedKeyRef.current) syncedKeyRef.current = matchListOwnedKey(next);
+    setSearchParams(next, { replace: true });
+    // The place to return to belongs to the old window: a reload or a late scroll restore must not lead there.
+    try {
+      const prevObj = JSON.parse(sessionStorage.getItem(sessionKey) ?? '{}');
+      sessionStorage.setItem(sessionKey, JSON.stringify({ ...prevObj, lastMatchId: undefined, scrollY: 0 }));
+    } catch {
+      // sessionStorage unavailable
+    }
+    // The default view opens at the page top: today, or the nearest later match day, is the first one listed. The app
+    // scrolls inside `#root`, not the window (index.html), so the page itself is brought to its start.
+    pageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' as any });
+  };
+
   /**
    * One step further into the past. While the fetched window still holds an
    * unrevealed day this only reveals it — the behaviour the page always had.
@@ -538,7 +568,7 @@ export default function MatchesPage(): JSX.Element {
   };
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'transparent', color: 'common.white', pb: 12 }}>
+    <Box ref={pageRef} sx={{ minHeight: '100vh', bgcolor: 'transparent', color: 'common.white', pb: 12 }}>
       {/* Page header — shared @fh/ui sticky glass bar with full-width toolbar and return to tenant list */}
       <StickyGlassHeader
         sx={{ mb: 2 }}
@@ -582,32 +612,65 @@ export default function MatchesPage(): JSX.Element {
           </Box>
         }
         action={
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
-            <Tooltip title="Kopírovat odkaz na tento výběr">
-              <IconButton
-                data-testid="matches-copy-link"
-                aria-label="Kopírovat odkaz na tento výběr"
-                onClick={handleCopyLink}
+          // spec-fan-match-list-window-reset D-4: in the sticky header, so it is reachable from any scroll position. On a
+          // phone it takes its own line under the other two and leaves the tenant name its width.
+          <Box
+            sx={{
+              display: 'flex',
+              flexDirection: { xs: 'column-reverse', sm: 'row' },
+              alignItems: { xs: 'flex-end', sm: 'center' },
+              gap: 0.5,
+              flexShrink: 0,
+            }}
+          >
+            {isWindowOpen && (
+              <Button
+                data-testid="matches-back-to-now"
+                size="small"
+                onClick={resetWindow}
+                startIcon={<FhIcon name="calendar" inline sx={{ color: 'primary.light' }} />}
                 sx={{
-                  color: copyNotice.open && copyNotice.kind === 'copied' ? 'success.main' : 'common.white',
-                  width: 40,
-                  height: 40,
+                  minHeight: { xs: 44, sm: 40 },
+                  px: 1.5,
+                  borderRadius: '10px',
+                  fontWeight: 800,
+                  color: 'common.white',
+                  bgcolor: alpha(theme.palette.primary.main, 0.15),
+                  border: `1px solid ${alpha(theme.palette.primary.main, 0.4)}`,
+                  '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.25) },
                   ...focusRing(theme),
                 }}
               >
-                <FhIcon name="copy" inline sx={{ fontSize: '1.15rem' }} />
-              </IconButton>
-            </Tooltip>
-            <Button
-              component={Link}
-              to="../live"
-              relative="path"
-              size="small"
-              startIcon={<FhIcon name="score" inline />}
-              sx={{ color: 'common.white', fontWeight: 800, borderRadius: '10px', ...focusRing(theme) }}
-            >
-              Živě
-            </Button>
+                Aktuálně
+              </Button>
+            )}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+              <Tooltip title="Kopírovat odkaz na tento výběr">
+                <IconButton
+                  data-testid="matches-copy-link"
+                  aria-label="Kopírovat odkaz na tento výběr"
+                  onClick={handleCopyLink}
+                  sx={{
+                    color: copyNotice.open && copyNotice.kind === 'copied' ? 'success.main' : 'common.white',
+                    width: 40,
+                    height: 40,
+                    ...focusRing(theme),
+                  }}
+                >
+                  <FhIcon name="copy" inline sx={{ fontSize: '1.15rem' }} />
+                </IconButton>
+              </Tooltip>
+              <Button
+                component={Link}
+                to="../live"
+                relative="path"
+                size="small"
+                startIcon={<FhIcon name="score" inline />}
+                sx={{ color: 'common.white', fontWeight: 800, borderRadius: '10px', ...focusRing(theme) }}
+              >
+                Živě
+              </Button>
+            </Box>
           </Box>
         }
       />
