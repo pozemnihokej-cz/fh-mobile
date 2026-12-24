@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
 import { Box, Container, IconButton, Typography, Tooltip, Snackbar, Alert, alpha, useTheme } from '@mui/material';
@@ -9,9 +9,18 @@ import { MatchDetailView } from '../components/MatchDetailView';
 import { useFanPreferences } from '../lib/useFanPreferences';
 import { resolveDisplayTeamNames } from '../lib/teamNames';
 import { useTenantContext } from './TenantContext';
-import { childReadMatchId } from '../lib/matchReadId';
+import { childReadMatchId, isUuidShaped } from '../lib/matchReadId';
 import { completedFanScore, isFanSingleTeam, liveFanScore } from '../lib/matchResult';
 import { useTranslation } from '@fh/i18n';
+
+/** Whether the match list of this tenant left its state with this player chosen. */
+function sessionHasPlayer(tenantId: string | null | undefined, playerId: string): boolean {
+  try {
+    return JSON.parse(sessionStorage.getItem(`fh.matches.${tenantId || 'default'}.state`) ?? '{}').playerId === playerId;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * CHANGE-055 Spec-AC-07: `/<slug>/matches/<matchId>` direct deep link.
@@ -37,6 +46,15 @@ export default function MatchDetailPage(): JSX.Element {
   // spec-mobile-lineup-tenant-read D5: the fan star keys by the resolved UUID, never the raw URL number. While the
   // match read is unresolved (loading, or null for a number) there is no key and the star is a no-op.
   const starMatchId = childReadMatchId(matchId, match);
+
+  // spec-fan-match-list-player-filter D-7: whose events to highlight, and which one the video is prepared at.
+  const [searchParams] = useSearchParams();
+  const playerParam = searchParams.get('player') ?? '';
+  const playerId = isUuidShaped(playerParam) ? playerParam.toLowerCase() : null;
+  const eventParam = searchParams.get('event') ?? '';
+  const eventAt = /^\d{1,15}$/.test(eventParam) ? Number(eventParam) : null;
+  // The list restores its own state on the way back; only a detail opened from a shared link has to name the player.
+  const backTo = playerId && !sessionHasPlayer(tenantId, playerId) ? { pathname: '..', search: `?player=${playerId}` } : '..';
 
   const handleShare = async () => {
     try {
@@ -146,7 +164,7 @@ export default function MatchDetailPage(): JSX.Element {
             data-testid="match-detail-back"
             aria-label="Zpět na zápasy"
             component={Link}
-            to=".."
+            to={backTo}
             relative="path"
             sx={{
               color: 'common.white',
@@ -183,6 +201,8 @@ export default function MatchDetailPage(): JSX.Element {
       <Container maxWidth="md" sx={{ py: 3 }}>
         <MatchDetailView
           matchId={canonicalMatchId}
+          playerId={playerId}
+          initialEventAt={eventAt}
           starred={starMatchId ? isMatchSaved(starMatchId) : false}
           onToggleStar={(e) => {
             e.stopPropagation();

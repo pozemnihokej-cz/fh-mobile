@@ -9,8 +9,12 @@
  * spec-fan-match-list-share-link (CHANGE-408) — the same contract covers the whole view: any number of competitions
  * (`league` / `leagueName`, repeated) and teams (`team` / `teamName`, repeated), and the visible date window as local
  * calendar days (`from`, `to`). The list writes it back on every change, so the address always reproduces the screen.
+ *
+ * spec-fan-match-list-player-filter D-6/D-7 — `player=<persons.id>` shows one player's season; it has no date window,
+ * so `from` / `to` are neither read nor written beside it.
  */
 import { parseGps } from '../hooks/useNearestVenue';
+import { isUuidShaped } from './matchReadId';
 import { resolveDisplayTeamNames, type MatchWithTeamAndClubNames } from './teamNames';
 
 export interface MatchListLinkTarget {
@@ -31,6 +35,8 @@ export interface MatchListViewLink {
   venueName?: string;
   leagues: MatchListLinkValue[];
   teams: MatchListLinkValue[];
+  /** `persons.id` of the chosen player; a value that is not a UUID is dropped. */
+  player?: string;
   /** `YYYY-MM-DD`, before today: the earliest revealed past day. */
   from?: string;
   /** `YYYY-MM-DD`, today or later: the last day of the future window. */
@@ -44,6 +50,7 @@ const PARAMS = {
   leagueName: 'leagueName',
   teamId: 'team',
   teamName: 'teamName',
+  player: 'player',
   from: 'from',
   to: 'to',
 } as const;
@@ -172,6 +179,9 @@ export function readMatchListView(search: URLSearchParams, todayStart: number): 
       case PARAMS.teamName:
         add(link.teams, key, { name: value }, value);
         break;
+      case PARAMS.player:
+        if (!link.player && isUuidShaped(value)) link.player = value.toLowerCase();
+        break;
       case PARAMS.from: {
         const day = link.from ?? linkedDay(value, todayStart, 'past');
         if (day) link.from = day;
@@ -183,6 +193,10 @@ export function readMatchListView(search: URLSearchParams, todayStart: number): 
         break;
       }
     }
+  }
+  if (link.player) {
+    delete link.from;
+    delete link.to;
   }
   return present ? link : null;
 }
@@ -273,6 +287,7 @@ export interface MatchListViewState extends MatchListViewFilters {
   /** Local midnight of the earliest revealed past day, or null when no past day is revealed. */
   earliestPastDay: number | null;
   daysForward: number;
+  playerId?: string | null;
 }
 
 /**
@@ -299,6 +314,10 @@ export function serializeMatchListView(
   // shows another label in a same-club derby, so no id reproduces it. Teams are written by label (`team=<id>` links
   // are still read).
   for (const team of view.teams) params.append(PARAMS.teamName, team);
+  if (view.playerId) {
+    params.append(PARAMS.player, view.playerId);
+    return params;
+  }
   if (view.earliestPastDay !== null) params.append(PARAMS.from, formatLocalDay(view.earliestPastDay));
   if (view.daysForward !== DEFAULT_DAYS_FORWARD) {
     params.append(PARAMS.to, formatLocalDay(addLocalDays(todayStart, view.daysForward)));

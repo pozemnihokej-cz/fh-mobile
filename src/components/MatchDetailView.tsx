@@ -36,6 +36,7 @@ import {
   STAFF_ROLE_LABEL_CS,
   timelinePersonName,
   timelineStaffRole,
+  isShootoutRow,
 } from '@fh/schema';
 import { toImageUrl } from '../lib/runtimeUrls';
 import { IMAGE_SIZE } from '@fh/runtime-urls';
@@ -60,14 +61,23 @@ import { useTenantContext } from '../routes/TenantContext';
 import { childReadMatchId } from '../lib/matchReadId';
 import { isPublicYoutubeStreamLive } from '../lib/adapters/youtubeStreams';
 import { useMatchYoutubeStream } from '../hooks/useMatchYoutubeStreams';
+import { useBroadcastStarts, usePlayerSeason } from '../hooks/usePlayerSeason';
+import { playableSecond, playerEventLabel } from '../lib/playerSeason';
+import { eventChipRowSx, PlayerEventChip } from './PlayerEvents';
 import { useTranslation } from '@fh/i18n';
 
 export function MatchDetailView({
   matchId,
   starred,
   onToggleStar,
+  playerId = null,
+  initialEventAt = null,
 }: {
   matchId: string;
+  /** spec-fan-match-list-player-filter D-10: the player whose goals and cards are highlighted. */
+  playerId?: string | null;
+  /** The event (its time) the video is prepared at; ignored unless it is playable. */
+  initialEventAt?: number | null;
   starred: boolean;
   onToggleStar: (e: React.MouseEvent) => void;
 }): JSX.Element {
@@ -121,6 +131,41 @@ export function MatchDetailView({
     cornerTime,
   } = useLiveMatchClock(canonicalMatchId, matchConfig);
   const { events, derivedState, loaded: timelineLoaded } = useTimeline(canonicalMatchId, timelineElapsed);
+
+  // spec-fan-match-list-player-filter D-8..D-10: where the recording starts and which events lie inside it.
+  const videoMatchIds = useMemo(
+    () => (youtubeStream && canonicalMatchId ? [canonicalMatchId] : []),
+    [youtubeStream, canonicalMatchId],
+  );
+  const broadcasts = useBroadcastStarts(tenantId, videoMatchIds, (match as { status?: string } | null | undefined)?.status);
+  const broadcast = canonicalMatchId ? broadcasts.byMatch.get(canonicalMatchId) : undefined;
+  // A broadcast replaced between the two reads has other times: nothing is placed in the wrong video.
+  const secondOf = (at: number | null | undefined): number | null =>
+    broadcast && broadcast.broadcastId === youtubeStream?.broadcastId ? playableSecond(at, broadcast) : null;
+  const [pressed, setPressed] = useState<{ at: number; count: number } | null>(null);
+  useEffect(() => setPressed(null), [canonicalMatchId, initialEventAt]);
+  const videoRef = useRef<HTMLDivElement | null>(null);
+  const playedAt = pressed?.at ?? initialEventAt;
+  const videoSecond = secondOf(playedAt);
+  const playAt = (at: number) => {
+    setPressed((prev) => ({ at, count: (prev?.count ?? 0) + 1 }));
+    videoRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  };
+  const videoPending = initialEventAt !== null && pressed === null && broadcasts.status === 'loading';
+
+  const { season: playerSeason } = usePlayerSeason(tenantId, playerId);
+  const playerEvents = playerSeason?.matches.find((m) => m.matchId === canonicalMatchId)?.events ?? [];
+  const highlightedEventIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const own of playerSeason?.matches.find((m) => m.matchId === canonicalMatchId)?.events ?? []) {
+      const rows = (events ?? []).filter(
+        (e: { type: string; minute: number }) => e.type === own.type && (own.at !== null ? (e as { timestamp?: number }).timestamp === own.at : e.minute === own.minute),
+      );
+      // Two rows that cannot be told apart: neither is marked as this player's.
+      if (rows.length === 1) ids.add(rows[0]._id);
+    }
+    return ids;
+  }, [playerSeason, events, canonicalMatchId]);
 
   // Convex live query for match roster (OM parity — holds complete rosters)
   const rosterQuery = (api as any)?.functions?.roster?.list;
@@ -617,7 +662,7 @@ export function MatchDetailView({
       {youtubeStream && (() => {
         const isStreamLive = isPublicYoutubeStreamLive(youtubeStream);
         return (
-        <Box data-testid="match-youtube-preview" sx={{ mb: 3 }}>
+        <Box ref={videoRef} data-testid="match-youtube-preview" sx={{ mb: 3 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
             <Typography
               variant="subtitle2"
@@ -661,6 +706,8 @@ export function MatchDetailView({
             }}
           >
             <iframe
+              // A new element per press: the same event pressed again starts again.
+              key={pressed?.count ?? 0}
               data-testid="match-youtube-iframe"
               style={{
                 position: 'absolute',
@@ -670,7 +717,13 @@ export function MatchDetailView({
                 height: '100%',
                 border: 0,
               }}
-              src={youtubeStream.embedUrl}
+              src={
+                videoPending
+                  ? undefined
+                  : videoSecond === null
+                    ? youtubeStream.embedUrl
+                    : `${youtubeStream.embedUrl}?autoplay=${pressed ? 1 : 0}&start=${videoSecond}`
+              }
               title={t('fanYoutube.playerTitle')}
               loading="lazy"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -678,13 +731,31 @@ export function MatchDetailView({
             />
           </Paper>
 
+          {playerSeason && playerEvents.length > 0 && (
+            <Box
+              role="group"
+              aria-label={t('fanYoutube.playerEvents', { name: playerSeason.name })}
+              data-testid="match-player-events"
+              sx={{ ...eventChipRowSx, mt: 1.5 }}
+            >
+              {playerEvents.map((event, i) => (
+                <PlayerEventChip
+                  key={i}
+                  event={event}
+                  active={videoSecond !== null && event.at === playedAt}
+                  onPlay={secondOf(event.at) === null ? undefined : () => playAt(event.at!)}
+                />
+              ))}
+            </Box>
+          )}
+
           <Button
             fullWidth
             data-testid="match-youtube-open"
             variant="outlined"
             color="inherit"
             startIcon={<FhIcon name="youtube" />}
-            href={youtubeStream.youtubeUrl}
+            href={videoSecond === null ? youtubeStream.youtubeUrl : `${youtubeStream.youtubeUrl}&t=${videoSecond}s`}
             target="_blank"
             rel="noopener noreferrer"
             sx={{
@@ -703,7 +774,7 @@ export function MatchDetailView({
               ...focusRing(theme),
             }}
           >
-            {t('fanYoutube.openOnYoutube')}
+            {t(videoSecond === null ? 'fanYoutube.openOnYoutube' : 'fanYoutube.openOnYoutubeAt')}
           </Button>
         </Box>
         );
@@ -825,6 +896,23 @@ export function MatchDetailView({
             variant="fancy"
             activeSuspensions={derivedState.activeSuspensions}
             onItemClick={handleTimelineItemClick}
+            highlightedEventIds={highlightedEventIds}
+            renderEventAction={(event) => {
+              const at = (event as { timestamp?: number }).timestamp;
+              if ((event.type !== 'goal' && event.type !== 'card') || isShootoutRow(event) || secondOf(at) === null) return null;
+              const label = playerEventLabel({ type: event.type, minute: event.minute, card: event.event?.card ?? null, at: at! });
+              return (
+                <Button
+                  data-testid={`timeline-play-${event._id}`}
+                  aria-label={t('fanYoutube.playEventLabel', { event: label })}
+                  onClick={() => playAt(at!)}
+                  startIcon={<FhIcon name="play" inline />}
+                  sx={{ minHeight: 44, px: 1.25, fontWeight: 800, color: 'error.light', textTransform: 'none', ...focusRing(theme) }}
+                >
+                  {t('fanYoutube.playEvent')}
+                </Button>
+              );
+            }}
           />
         </Box>
       )}
