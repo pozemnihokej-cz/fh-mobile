@@ -3,6 +3,7 @@
  * no place for a list opened otherwise. The real list and the real detail page in one history; only the inside of the
  * detail is left out. Layout: every listed match is 100 px high, inside the scrolling `#root`.
  */
+import { Fragment, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
@@ -72,6 +73,7 @@ let root: HTMLElement;
 let go: NavigateFunction;
 let address: string;
 let state: unknown;
+let Mode: typeof StrictMode = Fragment;
 function Probe(): null {
   go = useNavigate();
   const location = useLocation();
@@ -80,7 +82,7 @@ function Probe(): null {
   return null;
 }
 const app = (entry: string | { pathname: string; search?: string; state: unknown }) => (
-  <ThemeProvider theme={fhThemeDark}>
+  <Mode><ThemeProvider theme={fhThemeDark}>
     <MemoryRouter initialEntries={[entry]}>
       <Probe />
       <Routes>
@@ -89,7 +91,7 @@ const app = (entry: string | { pathname: string; search?: string; state: unknown
         <Route path="*" element={null} />
       </Routes>
     </MemoryRouter>
-  </ThemeProvider>
+  </ThemeProvider></Mode>
 );
 const open = (entry: Parameters<typeof app>[0]) => render(app(entry), { container: root });
 const listed = () => [...document.querySelectorAll('[id^="match-item-"]')];
@@ -122,7 +124,15 @@ afterEach(() => {
 });
 
 describe('TEST-002 (Spec-AC-02): the way back leads to the same place', () => {
-  describe.each(['arrow', 'browser'] as const)('by the %s', (way) => {
+  describe.each([
+    ['arrow', 'production', Fragment],
+    ['browser', 'production', Fragment],
+    ['arrow', 'development', StrictMode],
+    ['browser', 'development', StrictMode],
+  ] as const)('by the %s, %s', (way, _, mode) => {
+    beforeEach(() => { Mode = mode; });
+    afterEach(() => { Mode = Fragment; });
+
     it('default list', () => {
       open(LIST);
       root.scrollTop = 250;
@@ -206,7 +216,6 @@ describe('TEST-003 (Spec-AC-03): a list opened otherwise starts at its top', () 
     openMatch(7);
     queryData.matches = undefined;
     back.arrow();
-    root.scrollTop = 0; // the loading page is short
     fireEvent.click(screen.getByText('Zrušit filtry'));
     queryData.matches = MATCHES;
     act(() => go({ search: '?x=1' }, { replace: true }));

@@ -184,8 +184,11 @@ export default function MatchesPage(): JSX.Element {
         : null;
   }
   // `#root` outlives the pages and keeps the scroll of the last one.
+  const startedAtTopRef = useRef(false);
   useLayoutEffect(() => {
-    if (!returnPlaceRef.current) pageScroller().scrollTop = 0;
+    if (startedAtTopRef.current) return; // StrictMode runs this again, after the return to a match
+    startedAtTopRef.current = true;
+    pageScroller().scrollTop = 0;
   }, []);
 
   const [pastWindowDays, setPastWindowDays] = useState<number>(() =>
