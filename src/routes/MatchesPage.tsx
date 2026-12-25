@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Link, useHref, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
@@ -183,6 +183,10 @@ export default function MatchesPage(): JSX.Element {
         ? { matchId: openedMatch, top: savedState.lastMatchTop, scrollY: savedState.scrollY }
         : null;
   }
+  // `#root` outlives the pages and keeps the scroll of the last one.
+  useLayoutEffect(() => {
+    if (!returnPlaceRef.current) pageScroller().scrollTop = 0;
+  }, []);
 
   const [pastWindowDays, setPastWindowDays] = useState<number>(() =>
     Math.max(
@@ -346,6 +350,7 @@ export default function MatchesPage(): JSX.Element {
       prev.playerId !== playerId
     ) {
       prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams, playerId };
+      returnPlaceRef.current = null;
       setDaysBack(0);
       setDaysForward(DEFAULT_DAYS_FORWARD);
       try {
@@ -518,7 +523,10 @@ export default function MatchesPage(): JSX.Element {
     if (viewSearch === null || linkPending()) return;
     syncedKeyRef.current = viewSearch;
     if (viewSearch === urlKey) return;
-    setSearchParams((prev) => withMatchListView(prev, new URLSearchParams(viewSearch)), { replace: true });
+    setSearchParams((prev) => withMatchListView(prev, new URLSearchParams(viewSearch)), {
+      replace: true,
+      state: location.state, // the mark of the opened match stays on the entry
+    });
   }, [viewSearch, urlKey, searchParams, applyVersion, setSearchParams]);
 
   // spec-fan-match-list-share-link D-5: copy the absolute address of the current view.

@@ -233,6 +233,24 @@ describe('TEST-002 (Spec-AC-03): no state is named before it is known', () => {
     expect(headerState()).toBe('HRAJE SE');
   });
 
+  it('the wait for the broadcast starts when the match is known to be in play, however late', async () => {
+    setMatch(started(70));
+    broadcast = ON_AIR;
+    let arrive!: () => void;
+    const gate = new Promise<void>((r) => (arrive = r));
+    const answer = states;
+    states = () => gate.then(answer);
+    convexFake.liveState = undefined;
+    const { rerender } = render(page());
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    convexFake.liveState = finalQuarter(5);
+    rerender(page());
+    await settle();
+    nothingNamed();
+    await act(async () => { arrive(); await vi.advanceTimersByTimeAsync(20); });
+    expect(headerState()).toBe('ŽIVĚ');
+  });
+
   it('the end of play does not wait for the broadcast; a closed match waits for nothing', async () => {
     setMatch(started(80));
     convexFake.liveState = finalQuarter(40);

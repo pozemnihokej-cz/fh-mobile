@@ -115,6 +115,21 @@ for (const viewport of [{ name: '390', width: 390, height: 844 }, { name: 'deskt
     }
   }
 
+  test(`TEST-003 the list opened from the navigation starts at the top (${viewport.name})`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: 500 });
+    await install(page, LATER);
+    await page.goto(LIST_URL);
+    await card(page, LATER).scrollIntoViewIfNeeded({ timeout: 30_000 });
+    await card(page, LATER).getByText('Domácí').click();
+    await expect(page.getByTestId('match-detail-back')).toBeVisible();
+    await page.evaluate(() => document.getElementById('root')!.scrollTo(0, 1e6));
+    expect(await rootTop(page)).toBeGreaterThan(0);
+    await page.getByTestId('fan-nav-matches').click();
+    await expect(card(page, LATER)).toBeVisible();
+    await page.waitForTimeout(600);
+    expect(await rootTop(page)).toBe(0);
+  });
+
   test(`TEST-003 a link opened in the same tab starts at the top (${viewport.name})`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await install(page, LATER);

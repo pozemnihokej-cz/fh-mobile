@@ -72,8 +72,10 @@ export function useMatchDetailStreamState(
     : null;
 
   // "Hraje se" is not said while it may turn out to be "Živě" a moment later.
-  const waitUntil = useMemo(() => Date.now() + BROADCAST_WAIT_MS, [matchId]);
-  const broadcastPending = label === 'playing' && (hasVideo === undefined || (hasVideo && !facts)) && now < waitUntil;
+  const inPlay = playKnown && label === 'playing';
+  // The wait starts when the match is known to be in play, not when the page opens.
+  const waitUntil = useMemo(() => Date.now() + BROADCAST_WAIT_MS, [matchId, inPlay]);
+  const broadcastPending = inPlay && (hasVideo === undefined || (hasVideo && !facts)) && now < waitUntil;
   useRerenderAt(broadcastPending ? waitUntil : null);
 
   if (!status) return { badge, label: undefined };

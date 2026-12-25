@@ -71,10 +71,12 @@ const uuid = (i: number) => MATCHES[i].supabaseId;
 let root: HTMLElement;
 let go: NavigateFunction;
 let address: string;
+let state: unknown;
 function Probe(): null {
   go = useNavigate();
-  const { pathname, search } = useLocation();
-  address = pathname + search;
+  const location = useLocation();
+  address = location.pathname + location.search;
+  state = location.state;
   return null;
 }
 const app = (entry: string | { pathname: string; search?: string; state: unknown }) => (
@@ -95,7 +97,7 @@ const topOf = (i: number) => document.getElementById(`match-item-${uuid(i)}`)!.g
 const openMatch = (i: number) => {
   fireEvent.click(screen.getByText(`Domácí ${i}`));
   expect(address).toMatch(new RegExp(`/matches/${uuid(i)}$`));
-  root.scrollTop = 0; // the detail is a page of its own
+  root.scrollTop = 400; // the reader scrolls the detail; `#root` is shared by the pages
 };
 const back = { arrow: () => fireEvent.click(screen.getByTestId('match-detail-back')), browser: () => act(() => go(-1)) };
 const saved = () => JSON.parse(sessionStorage.getItem(SESSION) ?? '{}');
@@ -159,7 +161,7 @@ describe('TEST-002 (Spec-AC-02): the way back leads to the same place', () => {
       openMatch(6);
       queryData.matches = undefined;
       back[way]();
-      expect(root.scrollTop).toBe(0);
+      expect(listed()).toHaveLength(0);
       queryData.matches = MATCHES;
       act(() => go({ search: '?x=1' }, { replace: true })); // any new draw
       expect(root.scrollTop).toBe(250);
@@ -196,6 +198,36 @@ describe('TEST-003 (Spec-AC-03): a list opened otherwise starts at its top', () 
     act(() => go('/e2e-test/live'));
     act(() => go(LIST));
     expect(root.scrollTop).toBe(0);
+  });
+
+  it('a filter cleared while the rows load: the old place does not come back', () => {
+    open(`${LIST}?league=l-xl`);
+    root.scrollTop = 120;
+    openMatch(7);
+    queryData.matches = undefined;
+    back.arrow();
+    root.scrollTop = 0; // the loading page is short
+    fireEvent.click(screen.getByText('Zrušit filtry'));
+    queryData.matches = MATCHES;
+    act(() => go({ search: '?x=1' }, { replace: true }));
+    expect(listed()).toHaveLength(5);
+    expect(root.scrollTop).toBe(0);
+  });
+
+  it('a reload after the return keeps the place, also when the address was rewritten', () => {
+    open(LIST);
+    fireEvent.click(screen.getByTestId('match-list-pull-previous'));
+    root.scrollTop = 250;
+    openMatch(6);
+    back.arrow();
+    expect(address).toContain('from=');
+    expect(state).toEqual({ openedMatch: uuid(6) });
+    const [pathname, query] = address.split('?');
+    cleanup();
+    document.body.append(root); // cleanup takes the container away
+    root.scrollTop = 0;
+    open({ pathname, search: `?${query}`, state });
+    expect(root.scrollTop).toBe(250);
   });
 
   it('back from a match that was not opened from the list', () => {
