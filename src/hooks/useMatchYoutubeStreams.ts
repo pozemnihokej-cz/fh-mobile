@@ -52,12 +52,14 @@ export function useMatchYoutubeStreams(
   return streams;
 }
 
-/** Single-match convenience hook sharing the same anon RPC + gate contract. */
+/** Single-match convenience hook sharing the same anon RPC + gate contract; undefined until the read has answered. */
 export function useMatchYoutubeStream(
   tenantId: string | null | undefined,
   matchId: string | null | undefined,
-): PublicMatchYoutubeStream | null {
+): PublicMatchYoutubeStream | null | undefined {
   const ids = useMemo(() => (matchId ? [matchId] : []), [matchId]);
   const map = useMatchYoutubeStreams(tenantId, ids);
+  const reads = youtubeStreamPreviewEnabled() && isUuidShaped(tenantId ?? undefined) && isUuidShaped(matchId ?? undefined);
+  if (reads && map === EMPTY_MAP) return undefined;
   return matchId ? map.get(matchId) ?? null : null;
 }

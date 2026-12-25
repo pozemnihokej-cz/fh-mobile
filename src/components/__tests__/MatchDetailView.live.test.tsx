@@ -18,10 +18,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MATCH_LIVE_WINDOW_MS } from '@fh/schema';
 
-const queryState = vi.hoisted(() => ({ match: null as any }));
+const queryState = vi.hoisted(() => ({ match: null as any, label: null as string | null }));
 
-// The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
-vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
+// The state and the video chip have their own tests (MatchDetailPage.state.test.tsx, MatchDetailView.videoLabel.test.tsx).
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => ({ badge: null, label: queryState.label }) }));
 vi.mock('convex/react', () => ({ useQuery: () => queryState.match }));
 vi.mock('@convex/_generated/api', () => ({
   api: { functions: { matches: { getBySupabaseId: 'matches.getBySupabaseId' } } },
@@ -99,10 +99,12 @@ describe('MatchDetailView live derivation (Spec-AC-04)', () => {
   beforeEach(() => {
     cleanup();
     scoreboardLive.value = undefined;
+    queryState.label = null;
   });
 
   it('renders the live scoreboard + clock for a genuinely-live in_progress match', () => {
     queryState.match = { ...baseMatch, status: 'in_progress', startedAt: now - 60_000 };
+    queryState.label = 'playing';
     renderView();
     expect(screen.getByTestId('scoreboard').getAttribute('data-live')).toBe('1');
     expect(screen.getByTestId('matchclock')).toBeDefined();
@@ -110,6 +112,7 @@ describe('MatchDetailView live derivation (Spec-AC-04)', () => {
 
   it('is NOT live for an in_progress match started long ago (awaiting closure)', () => {
     queryState.match = { ...baseMatch, status: 'in_progress', startedAt: now - (MATCH_LIVE_WINDOW_MS + 60 * 60_000) };
+    queryState.label = 'awaiting_closure';
     renderView();
     expect(screen.getByTestId('scoreboard').getAttribute('data-live')).toBe('0');
     expect(screen.queryByTestId('matchclock')).toBeNull();
