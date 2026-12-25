@@ -22,7 +22,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 // Stub Convex hooks — the component reads `useQuery(api.functions.matches.getBySupabaseId)`
 // and we want a minimal match shape so the body renders past the loading guard.
 // The video chip has its own test (MatchDetailView.videoLabel.test.tsx); no video here.
-vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => null }));
+vi.mock('../../hooks/useMatchDetailStreamState', () => ({ useMatchDetailStreamState: () => ({ badge: null, label: null }) }));
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(() => ({
     homeTeamName: 'Hostivař',

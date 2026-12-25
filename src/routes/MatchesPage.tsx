@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Link, useHref, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
@@ -94,6 +94,15 @@ function formatDayHeader(timestamp: number): string {
   return isToday ? `Dnes · ${formatted}` : formatted;
 }
 
+/** Where the reader left the list: the opened match, its distance from the top of the screen, and the scroll position. */
+interface ReturnPlace {
+  matchId: string;
+  top: number;
+  scrollY: number;
+}
+/** The app scrolls inside `#root`, not in the window (index.html). */
+const pageScroller = () => document.getElementById('root') ?? document.documentElement;
+
 export interface VenueOption {
   id: string;
   label: string;
@@ -131,7 +140,7 @@ export default function MatchesPage(): JSX.Element {
     }));
   }, [venues]);
 
-  // Session storage state persistence — remembers revealed days & scroll position
+  // Session storage state persistence — remembers the filters, the revealed days and the place in the list
   // so opening a match detail and navigating Back keeps the user in place.
   const sessionKey = `fh.matches.${tenantId || 'default'}.state`;
   const savedState = useMemo(() => {
@@ -162,6 +171,25 @@ export default function MatchesPage(): JSX.Element {
   const [initialLink] = useState(() => readMatchListView(searchParams, todayAnchor));
   const initialFromDay = initialLink?.from ? parseLocalDay(initialLink.from) : null;
   const sessionFilters = initialLink ? null : savedState;
+
+  // spec-fan-list-return-position D-2: the place in the list is taken up again only on the way back from the match it
+  // was left for. The mark is on this history entry (the browser's back button) or on the arrow of the match detail; a
+  // list opened anew, from a link or from another page has none.
+  const returnPlaceRef = useRef<ReturnPlace | null | undefined>(undefined);
+  if (returnPlaceRef.current === undefined) {
+    const openedMatch = (location.state as { openedMatch?: string } | null)?.openedMatch;
+    returnPlaceRef.current =
+      openedMatch && savedState?.lastMatchId === openedMatch
+        ? { matchId: openedMatch, top: savedState.lastMatchTop, scrollY: savedState.scrollY }
+        : null;
+  }
+  // `#root` outlives the pages and keeps the scroll of the last one.
+  const startedAtTopRef = useRef(false);
+  useLayoutEffect(() => {
+    if (startedAtTopRef.current) return; // StrictMode runs this again, after the return to a match
+    startedAtTopRef.current = true;
+    pageScroller().scrollTop = 0;
+  }, []);
 
   const [pastWindowDays, setPastWindowDays] = useState<number>(() =>
     Math.max(
@@ -313,27 +341,6 @@ export default function MatchesPage(): JSX.Element {
     }
   }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, playerId, daysBack, daysForward, pastWindowDays]);
 
-  // Track window scroll continuously
-  useEffect(() => {
-    const onScroll = () => {
-      try {
-        const currentRaw = sessionStorage.getItem(sessionKey);
-        const prevObj = currentRaw ? JSON.parse(currentRaw) : {};
-        sessionStorage.setItem(
-          sessionKey,
-          JSON.stringify({
-            ...prevObj,
-            scrollY: window.scrollY,
-          }),
-        );
-      } catch {
-        // sessionStorage unavailable
-      }
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, [sessionKey]);
-
   // Reset revealed past and future days when any filter is deliberately changed by the user
   useEffect(() => {
     // A URL view applied in this commit has not rendered yet: these values are the stale ones it replaces.
@@ -346,6 +353,7 @@ export default function MatchesPage(): JSX.Element {
       prev.playerId !== playerId
     ) {
       prevFilterRef.current = { selectedVenue, selectedLeagues, selectedTeams, playerId };
+      returnPlaceRef.current = null;
       setDaysBack(0);
       setDaysForward(DEFAULT_DAYS_FORWARD);
       try {
@@ -510,13 +518,18 @@ export default function MatchesPage(): JSX.Element {
       startOfDay(Date.now()),
     ).toString();
   }, [matches, selectedVenue, selectedLeagues, selectedTeams, timeline.earliestPastDay, daysForward, playerId]);
+  /** An incoming URL view is not on the screen yet: its rows are still loading, or this commit still shows the old one. */
+  const linkPending = () =>
+    applyVersion !== applyVersionRef.current ||
+    (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now())) !== null);
   useEffect(() => {
-    if (viewSearch === null || applyVersion !== applyVersionRef.current) return;
-    // An incoming URL view not applied yet (the rows it needs are still loading) is not overwritten.
-    if (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now()))) return;
+    if (viewSearch === null || linkPending()) return;
     syncedKeyRef.current = viewSearch;
     if (viewSearch === urlKey) return;
-    setSearchParams((prev) => withMatchListView(prev, new URLSearchParams(viewSearch)), { replace: true });
+    setSearchParams((prev) => withMatchListView(prev, new URLSearchParams(viewSearch)), {
+      replace: true,
+      state: location.state, // the mark of the opened match stays on the entry
+    });
   }, [viewSearch, urlKey, searchParams, applyVersion, setSearchParams]);
 
   // spec-fan-match-list-share-link D-5: copy the absolute address of the current view.
@@ -557,6 +570,7 @@ export default function MatchesPage(): JSX.Element {
     if (urlKey === syncedKeyRef.current) syncedKeyRef.current = matchListOwnedKey(next);
     setSearchParams(next, { replace: true });
     // The place to return to belongs to the old window: a reload or a late scroll restore must not lead there.
+    returnPlaceRef.current = null;
     try {
       const prevObj = JSON.parse(sessionStorage.getItem(sessionKey) ?? '{}');
       sessionStorage.setItem(sessionKey, JSON.stringify({ ...prevObj, lastMatchId: undefined, scrollY: 0 }));
@@ -583,35 +597,17 @@ export default function MatchesPage(): JSX.Element {
     }
   }, [timeline.nextPastDayKey]);
 
-  // Restore scroll position when returning from match detail
-  const didRestoreScroll = useRef(false);
+  // spec-fan-list-return-position D-3: once, in the first commit that shows the whole view, and at once — a delayed
+  // scroll was cancelled by the commit that applied the days of the address.
   useEffect(() => {
-    if (matches === undefined || player.status === 'loading' || timeline.days.length === 0 || didRestoreScroll.current) return;
-
-    try {
-      const raw = sessionStorage.getItem(sessionKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      didRestoreScroll.current = true;
-
-      const timer = setTimeout(() => {
-        if (parsed.lastMatchId) {
-          const el = document.getElementById(`match-item-${parsed.lastMatchId}`);
-          if (el) {
-            el.scrollIntoView?.({ block: 'center', behavior: 'instant' as any });
-            return;
-          }
-        }
-        if (typeof parsed.scrollY === 'number' && parsed.scrollY > 0) {
-          window.scrollTo?.({ top: parsed.scrollY, behavior: 'instant' as any });
-        }
-      }, 50);
-
-      return () => clearTimeout(timer);
-    } catch {
-      // noop
-    }
-  }, [matches, player.status, timeline.days.length, sessionKey]);
+    const place = returnPlaceRef.current;
+    if (!place || matches === undefined || player.status === 'loading' || timeline.days.length === 0 || linkPending()) return;
+    returnPlaceRef.current = null;
+    const scroller = pageScroller();
+    const card = document.getElementById(`match-item-${place.matchId}`);
+    if (card) scroller.scrollTop += card.getBoundingClientRect().top - place.top;
+    else scroller.scrollTop = place.scrollY;
+  }, [matches, player.status, timeline.days, urlKey, searchParams, applyVersion]);
 
   /** Before a match detail opens: the view and the place in it, for the way back. */
   const rememberPlace = (m: MatchCardData) => {
@@ -630,9 +626,15 @@ export default function MatchesPage(): JSX.Element {
           playerId,
           daysBack,
           daysForward,
-          scrollY: window.scrollY,
+          scrollY: pageScroller().scrollTop,
           lastMatchId: m.supabaseId,
+          lastMatchTop: document.getElementById(`match-item-${m.supabaseId}`)?.getBoundingClientRect().top ?? 0,
         }),
+      );
+      // The mark by which the browser's back button is recognised as the return from this match.
+      navigate(
+        { pathname: location.pathname, search: location.search, hash: location.hash },
+        { replace: true, state: { openedMatch: m.supabaseId } },
       );
     } catch {
       // noop

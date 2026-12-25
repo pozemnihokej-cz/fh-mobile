@@ -21,7 +21,7 @@ import {
   runRosterList,
   mirroredRoster,
   MATCH_FN,
-  ROSTER_FN,
+  ROSTER_FN, LIVE_STATE_FN,
 } from './_fakes/convexRoster';
 
 vi.mock('convex/react', async () => {
@@ -251,15 +251,16 @@ describe('TEST-009 referees empty and loading states (Spec-AC-08)', () => {
 });
 
 describe('TEST-010 existing Convex reads and public referee presentation (Spec-AC-09)', () => {
-  it('TEST-010 requests only the two pre-existing Convex functions with unchanged argument shapes', async () => {
+  it('TEST-010 requests only the pre-existing Convex functions with unchanged argument shapes', async () => {
     convexFake.rosterResult = await runRosterList(mirroredRoster(MATCH_ID), MATCH_ID);
     renderView();
     openTab(/přehled/i);
     openTab(/soupisky/i);
     await waitFor(() => expect(fetchLineupSpy.calls).toEqual([MATCH_ID]));
 
+    // The live state is the subscription the clock (replaced here) holds as well (spec-fan-header-state D-1).
     const names = [...new Set(convexFake.calls.map((c) => c.name))].sort();
-    expect(names).toEqual([MATCH_FN, ROSTER_FN].sort());
+    expect(names).toEqual([MATCH_FN, ROSTER_FN, LIVE_STATE_FN].sort());
     for (const c of convexFake.calls) {
       const keys = Object.keys(c.args as object).sort();
       expect(keys).toEqual(c.name === MATCH_FN ? ['supabaseId', 'tenantId'] : ['matchId']);

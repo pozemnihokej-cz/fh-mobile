@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
@@ -32,6 +32,8 @@ import {
 } from '@fh/ui';
 import {
   isMatchGenuinelyLive,
+  MATCH_LIST_LABEL_TEXT,
+  type MatchListLabel,
   staffPersonLabel,
   STAFF_ROLE_LABEL_CS,
   timelinePersonName,
@@ -75,6 +77,7 @@ export function MatchDetailView({
   onToggleStar,
   playerId = null,
   initialEventAt = null,
+  onStateLabel,
 }: {
   matchId: string;
   /** spec-fan-match-list-player-filter D-10: the player whose goals and cards are highlighted. */
@@ -83,6 +86,8 @@ export function MatchDetailView({
   initialEventAt?: number | null;
   starred: boolean;
   onToggleStar: (e: React.MouseEvent) => void;
+  /** spec-fan-header-state D-1: the state of the match for the page header, so its facts are read once. */
+  onStateLabel?: (label: MatchListLabel | null | undefined) => void;
 }): JSX.Element {
   const theme = useTheme();
   const { t } = useTranslation();
@@ -134,12 +139,16 @@ export function MatchDetailView({
     cornerTime,
   } = useLiveMatchClock(canonicalMatchId, matchConfig);
   const { events, derivedState, loaded: timelineLoaded } = useTimeline(canonicalMatchId, timelineElapsed);
-  const streamState = useMatchDetailStreamState(
+  const { badge: streamState, label: stateLabel } = useMatchDetailStreamState(
     tenantId,
-    youtubeStream && canonicalMatchId ? canonicalMatchId : null,
+    canonicalMatchId,
+    youtubeStream === undefined ? undefined : youtubeStream !== null,
     match as { status: string; startedAt?: number | null } | null | undefined,
     timelineLoaded ? (events ?? []) : undefined,
   );
+  // Before the paint, so the header and the card never show two states.
+  useLayoutEffect(() => onStateLabel?.(stateLabel), [onStateLabel, stateLabel]);
+  const isLive = stateLabel === 'playing' || stateLabel === 'broadcasting';
 
   // spec-fan-match-list-player-filter D-8..D-10: where the recording starts and which events lie inside it.
   const videoMatchIds = useMemo(
@@ -253,8 +262,8 @@ export function MatchDetailView({
     }
   }, [latestBurst?.firedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Genuine liveness derivation
-  const isLive = isMatchGenuinelyLive({
+  // spec-fan-header-state D-5: three hours from kickoff the clock and the score are shown. This names no state.
+  const showsClock = isMatchGenuinelyLive({
     status: (match as { status?: string } | null | undefined)?.status,
     scheduledDate: (match as { date?: number } | null | undefined)?.date,
     startedAt: (match as { startedAt?: number | null } | null | undefined)?.startedAt ?? null,
@@ -264,10 +273,10 @@ export function MatchDetailView({
   // When match has no timeline events and is not live, roster is the primary interesting tab
   const hasTimelineEvents = events && events.length > 0;
   useEffect(() => {
-    if (!isLive && !hasTimelineEvents && timelineLoaded) {
+    if (!showsClock && !hasTimelineEvents && timelineLoaded) {
       setTunnelTab('roster');
     }
-  }, [isLive, hasTimelineEvents, timelineLoaded]);
+  }, [showsClock, hasTimelineEvents, timelineLoaded]);
 
   const matchDateStr = useMemo(() => {
     if (!match?.date) return '';
@@ -626,13 +635,13 @@ export function MatchDetailView({
           // the clock-bounded recount, which hid a goal stamped ahead of the
           // clock (spec-fan-live-score-header-card-mismatch).
           score={
-            match.status === 'completed' && !isLive
+            match.status === 'completed'
               ? completedFanScore(match, { home: derivedState.score.home, away: derivedState.score.away })
-              : isLive || (match.status === 'in_progress' && !isLive)
+              : showsClock || match.status === 'in_progress'
                 ? liveFanScore(match)
                 : null
           }
-          placeholder={match.status === 'completed' && !isLive ? t('matchResult.played') : undefined}
+          placeholder={match.status === 'completed' ? t('matchResult.played') : undefined}
           shootoutLabel={t('matchResult.shootoutLong')}
           singleTeam={isFanSingleTeam(match)}
           dateLabel={matchDateStr}
@@ -640,7 +649,7 @@ export function MatchDetailView({
           starred={starred}
           onToggleStar={onToggleStar}
           clock={
-            isLive ? (
+            showsClock ? (
               <MatchClock
                 seconds={elapsed}
                 phase={phase}
@@ -650,10 +659,15 @@ export function MatchDetailView({
                 cornerTime={cornerTime}
                 variant="fancy"
               />
-            ) : (
+            ) : stateLabel === undefined ? undefined : (
               <Chip
-                label={match.status === 'completed' ? 'KONEC ZÁPASU' : 'NAPLÁNOVÁNO'}
+                label={
+                  match.status === 'completed'
+                    ? 'KONEC ZÁPASU'
+                    : stateLabel === null ? 'NAPLÁNOVÁNO' : MATCH_LIST_LABEL_TEXT[stateLabel]
+                }
                 sx={{
+                  textTransform: 'uppercase',
                   bgcolor: alpha(theme.palette.common.white, 0.1),
                   color: '#fff',
                   fontWeight: 900,

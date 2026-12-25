@@ -75,9 +75,9 @@ const MATCHES = [
 
 let router: ReturnType<typeof createMemoryRouter>;
 /** The list is entry 1 of the history; a pushed entry would move the index. */
-function openAt(search: string) {
+function openAt(search: string, state?: unknown) {
   router = createMemoryRouter([{ path: ':slug/matches', element: <MatchesPage /> }, { path: '/', element: null }], {
-    initialEntries: ['/', `/e2e-test/matches${search}`],
+    initialEntries: ['/', { pathname: '/e2e-test/matches', search, state }],
   });
   const tree = () => (
     <ThemeProvider theme={fhThemeDark}>
@@ -100,14 +100,11 @@ function pick(label: string, option: string) {
   fireEvent.click(screen.getByRole('option', { name: option }));
 }
 
-const scrollTo = vi.fn();
 const scrollIntoView = vi.fn();
 beforeEach(() => {
   sessionStorage.clear();
   queryData.matches = MATCHES;
-  scrollTo.mockClear();
   scrollIntoView.mockClear();
-  vi.stubGlobal('scrollTo', scrollTo);
   Element.prototype.scrollIntoView = scrollIntoView;
 });
 afterEach(() => {
@@ -239,27 +236,28 @@ describe('TEST-002 pressing it resets only the window', () => {
 });
 
 describe('TEST-003 the old window does not come back', () => {
+  // spec-fan-list-return-position: the place is restored at once, and only on an entry marked with the opened match.
   it('a reload shows the default window and does not scroll to the match opened before', () => {
-    vi.useFakeTimers();
+    const scroller = document.documentElement;
+    scroller.scrollTop = 0;
     sessionStorage.setItem(
       SESSION,
-      JSON.stringify({ daysBack: 2, daysForward: 14, scrollY: 900, lastMatchId: 's-f2' }),
+      JSON.stringify({ daysBack: 2, daysForward: 14, scrollY: 900, lastMatchId: 's-f2', lastMatchTop: -900 }),
     );
-    openAt('');
-    act(() => { vi.advanceTimersByTime(100); });
+    openAt('', { openedMatch: 's-f2' });
     expect(visible()).toEqual(['p10', 'p3', 'f2', 'f4', 'f10']);
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scroller.scrollTop).toBe(900); // jsdom has no layout: the match is at 0 and was at -900
     press();
+    expect(router.state.location.state).toBeNull();
     const address = search();
     expect(address).toBe('');
     cleanup();
-    scrollTo.mockClear();
+    scroller.scrollTop = 0;
     scrollIntoView.mockClear();
-    openAt(address);
-    act(() => { vi.advanceTimersByTime(100); });
+    openAt(address, router.state.location.state);
     expect(visible()).toEqual(['f2', 'f4']);
     expect(button()).toBeNull();
     expect(scrollIntoView).not.toHaveBeenCalled();
-    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(0);
   });
 });

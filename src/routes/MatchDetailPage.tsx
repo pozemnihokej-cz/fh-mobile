@@ -4,7 +4,7 @@ import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
 import { Box, Container, IconButton, Typography, Tooltip, Snackbar, Alert, alpha, useTheme } from '@mui/material';
 import { StickyGlassHeader, FhIcon, focusRing } from '@fh/ui';
-import { isMatchGenuinelyLive } from '@fh/schema';
+import { isMatchGenuinelyLive, MATCH_LIST_LABEL_TEXT, type MatchListLabel } from '@fh/schema';
 import { MatchDetailView } from '../components/MatchDetailView';
 import { useFanPreferences } from '../lib/useFanPreferences';
 import { resolveDisplayTeamNames } from '../lib/teamNames';
@@ -56,6 +56,10 @@ export default function MatchDetailPage(): JSX.Element {
   // The list restores its own state on the way back; only a detail opened from a shared link has to name the player.
   const backTo = playerId && !sessionHasPlayer(tenantId, playerId) ? { pathname: '..', search: `?player=${playerId}` } : '..';
 
+  // spec-fan-header-state D-1: decided in the view by the rule of the match list; undefined = not known yet.
+  const [stateLabel, setStateLabel] = useState<MatchListLabel | null>();
+  const isLive = stateLabel === 'playing' || stateLabel === 'broadcasting';
+
   const handleShare = async () => {
     try {
       const shareId = match?.externalId || canonicalMatchId;
@@ -77,7 +81,8 @@ export default function MatchDetailPage(): JSX.Element {
     );
   }
 
-  const isLive = match
+  // D-5: three hours from kickoff the score is shown whatever the status says. This names no state.
+  const hasClock = match
     ? isMatchGenuinelyLive({
         status: match.status,
         scheduledDate: match.date,
@@ -86,14 +91,14 @@ export default function MatchDetailPage(): JSX.Element {
       })
     : false;
 
-  const isPlayedOrLive = match ? isLive || match.status === 'completed' || match.status === 'in_progress' : false;
+  const isPlayedOrLive = match ? hasClock || match.status === 'completed' || match.status === 'in_progress' : false;
   const { home: homeName, away: awayName } = resolveDisplayTeamNames(match);
   // spec-match-display-no-score-one-team-shootout D5/D6: a completed match shows
   // its final score (timeline for an OM-run match, the mirrored result
   // otherwise) with the shootout marker, or the played label when it has no
   // result — never a made-up "0 : 0". Live / in-progress show liveFanScore, the
   // same value the scoreboard card renders (spec-fan-live-score-header-card-mismatch).
-  const isFinal = match ? match.status === 'completed' && !isLive : false;
+  const isFinal = match?.status === 'completed';
   const finalScore = match && isFinal ? completedFanScore(match) : null;
   const singleTeam = match ? isFanSingleTeam(match) : false;
   const liveScore = liveFanScore(match ?? {});
@@ -147,7 +152,7 @@ export default function MatchDetailPage(): JSX.Element {
     ? [
         match.leagueName || 'LIGA',
         match.externalId ? `#${match.externalId}` : null,
-        isLive ? 'ŽIVĚ' : match.status === 'completed' ? 'KONEC ZÁPASU' : null,
+        match.status === 'completed' ? 'KONEC ZÁPASU' : stateLabel && MATCH_LIST_LABEL_TEXT[stateLabel],
       ]
         .filter(Boolean)
         .join(' · ')
@@ -166,6 +171,8 @@ export default function MatchDetailPage(): JSX.Element {
             component={Link}
             to={backTo}
             relative="path"
+            // spec-fan-list-return-position D-2: tells the list which match the reader comes back from.
+            state={{ openedMatch: canonicalMatchId }}
             sx={{
               color: 'common.white',
               width: 44,
@@ -203,6 +210,7 @@ export default function MatchDetailPage(): JSX.Element {
           matchId={canonicalMatchId}
           playerId={playerId}
           initialEventAt={eventAt}
+          onStateLabel={setStateLabel}
           starred={starMatchId ? isMatchSaved(starMatchId) : false}
           onToggleStar={(e) => {
             e.stopPropagation();
