@@ -171,6 +171,8 @@ export default function MatchDetailPage(): JSX.Element {
             component={Link}
             to={backTo}
             relative="path"
+            // spec-fan-list-return-position D-2: tells the list which match the reader comes back from.
+            state={{ openedMatch: canonicalMatchId }}
             sx={{
               color: 'common.white',
               width: 44,
