@@ -40,8 +40,10 @@ function u64(n: number): string {
 }
 
 export interface ConvexReplayOptions {
-  /** Value replayed for `functions/matches:list` (the matches / live lists). */
-  list?: unknown[];
+  /** Value replayed for `functions/matches:list` (the matches / live lists), or the rows of the asked window. */
+  list?: unknown[] | ((args: { fromDate: number }) => unknown[]);
+  /** Value replayed for `functions/matches:earliestDate`; left out, the query stays pending. */
+  earliestDate?: number;
   /** Value replayed for `functions/matches:getBySupabaseId` (match detail). */
   detail?: unknown;
   /** Value replayed for `functions/matchTimeline:listEvents` (spec-fan-live-score-header-card-mismatch). */
@@ -118,7 +120,7 @@ export async function installConvexReplay(page: Page, opts: ConvexReplayOptions)
       const raw = typeof message === 'string' ? message : Buffer.from(message).toString('utf-8');
       let parsed: {
         type?: string;
-        modifications?: Array<{ type?: string; udfPath?: string; queryId?: number }>;
+        modifications?: Array<{ type?: string; udfPath?: string; queryId?: number; args?: unknown[] }>;
       };
       try {
         parsed = JSON.parse(raw);
@@ -130,7 +132,9 @@ export async function installConvexReplay(page: Page, opts: ConvexReplayOptions)
         if (mod.type !== 'Add' || typeof mod.udfPath !== 'string' || typeof mod.queryId !== 'number') continue;
         let value: unknown;
         if (/matches[:.]list/.test(mod.udfPath) && opts.list !== undefined) {
-          value = opts.list;
+          value = typeof opts.list === 'function' ? opts.list(mod.args?.[0] as { fromDate: number }) : opts.list;
+        } else if (/matches[:.]earliestDate/.test(mod.udfPath) && opts.earliestDate !== undefined) {
+          value = opts.earliestDate;
         } else if (/matches[:.]getBySupabaseId/.test(mod.udfPath) && opts.detail !== undefined) {
           value = opts.detail;
         } else if (/matchTimeline[:.]listEvents/.test(mod.udfPath) && opts.timeline !== undefined) {

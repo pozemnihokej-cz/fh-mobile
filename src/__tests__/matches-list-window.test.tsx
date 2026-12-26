@@ -126,9 +126,13 @@ describe('spec-matches-list-bounded-window TEST-007 (Spec-AC-07): the fan match 
     const pull = screen.getByTestId('match-list-pull-previous');
     fireEvent.click(pull);
 
-    expect(argsFor(LIST).fromDate).toBe(
-      today - (MATCH_LIST_DEFAULT_PAST_DAYS + MATCH_LIST_WIDEN_STEP_DAYS) * DAY_MS,
+    // spec-fan-list-earlier-days: step by step, until a past day is loaded or the floor has passed the oldest match.
+    const floors = new Set(
+      querySpy.mock.calls
+        .filter((c) => getFunctionName(c[0] as never) === LIST)
+        .map((c) => (c[1] as { fromDate: number }).fromDate),
     );
+    expect([...floors]).toEqual([0, 1, 2, 3].map((step) => firstFloor - step * MATCH_LIST_WIDEN_STEP_DAYS * DAY_MS));
   });
 });
 

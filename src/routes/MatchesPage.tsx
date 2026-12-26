@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { Link, useHref, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { api } from '@convex/_generated/api';
@@ -8,6 +8,7 @@ import {
   Button,
   Typography,
   Chip,
+  CircularProgress,
   Grid,
   Autocomplete,
   TextField,
@@ -103,6 +104,13 @@ interface ReturnPlace {
 }
 /** The app scrolls inside `#root`, not in the window (index.html). */
 const pageScroller = () => document.getElementById('root') ?? document.documentElement;
+
+/** Enter and Space on a box that acts as a button: one press per key press, also when the key is held; Space does not scroll. */
+const pressOnKey = (press: () => void) => (e: KeyboardEvent) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  if (!e.repeat) press();
+};
 
 export interface VenueOption {
   id: string;
@@ -222,10 +230,31 @@ export default function MatchesPage(): JSX.Element {
     return matchListFromDate(todayAnchor, Math.max(pastWindowDays, seasonDays));
   }, [todayAnchor, pastWindowDays, firstPlayerMatch]);
 
-  const matches = useQuery(
+  const loadedMatches = useQuery(
     api.functions.matches.list,
     tenantId ? { tenantId, fromDate } : 'skip',
   );
+
+  // spec-fan-match-list-share-link D-3: `syncedKeyRef` holds the owned parameters the screen already reflects (applied,
+  // or written by the page itself), so the page never re-applies its own address; a different address reached without
+  // remount (an in-app link) is applied. `applyVersion` lets the writer below skip the commit in which the applied
+  // state has not rendered yet.
+  const urlKey = useMemo(() => matchListOwnedKey(searchParams), [searchParams]);
+  const syncedKeyRef = useRef<string | null>(null);
+  const applyVersionRef = useRef(0);
+  const [applyVersion, setApplyVersion] = useState(0);
+  /** An incoming URL view is not on the screen yet: its rows are still loading, or this commit still shows the old one. */
+  const linkPending = () =>
+    applyVersion !== applyVersionRef.current ||
+    (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now())) !== null);
+  const linkIncoming = linkPending();
+
+  // spec-fan-list-earlier-days D-3: the query is undefined for every new floor. The rows loaded last stay on the screen
+  // meanwhile, unless they belong to another view: another tenant, a player's season, a link waiting for its own rows.
+  const lastLoadedRef = useRef<{ tenantId: string | null; rows: typeof loadedMatches } | null>(null);
+  if (loadedMatches !== undefined) lastLoadedRef.current = { tenantId, rows: loadedMatches };
+  const keepLastLoaded = lastLoadedRef.current?.tenantId === tenantId && !playerScoped && !linkIncoming;
+  const matches = loadedMatches ?? (keepLastLoaded ? lastLoadedRef.current?.rows : undefined);
 
   /** The tenant's oldest mirrored match — decides whether another step back
    *  into the past can still yield anything. */
@@ -255,14 +284,7 @@ export default function MatchesPage(): JSX.Element {
   // filters does not also wipe the restored date window.
   const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams, playerId });
 
-  // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded. `syncedKeyRef` holds the
-  // owned parameters the screen already reflects (applied, or written by the page itself), so the page never
-  // re-applies its own address; a different address reached without remount (an in-app link) is applied.
-  // `applyVersion` lets the writer below skip the commit in which the applied state has not rendered yet.
-  const urlKey = useMemo(() => matchListOwnedKey(searchParams), [searchParams]);
-  const syncedKeyRef = useRef<string | null>(null);
-  const applyVersionRef = useRef(0);
-  const [applyVersion, setApplyVersion] = useState(0);
+  // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded.
   useEffect(() => {
     if (!matches || urlKey === syncedKeyRef.current) return;
     const today = startOfDay(Date.now());
@@ -502,6 +524,28 @@ export default function MatchesPage(): JSX.Element {
   );
   const broadcasts = useBroadcastStarts(tenantId, eventMatchIds);
 
+  // spec-fan-list-earlier-days D-2/D-4: the search for an older match day the loaded rows do not hold, and its answer
+  // when there is none. It belongs to the view it was started in.
+  const [earlier, setEarlier] = useState<{ view: string; state: 'searching' | 'none' } | null>(null);
+  const viewKey = JSON.stringify([tenantId, selectedVenue, selectedLeagues, selectedTeams, playerId]);
+  const searchingEarlier = earlier?.state === 'searching' && earlier.view === viewKey;
+  useEffect(() => {
+    if (!earlier) return;
+    if (earlier.view !== viewKey || linkIncoming) {
+      setEarlier(null);
+      return;
+    }
+    if (earlier.state !== 'searching' || loadedMatches === undefined) return;
+    if (timeline.nextPastDayKey !== null) {
+      setDaysBack((prev) => prev + 1);
+      setEarlier(null);
+    } else if (canRevealEarlier(null, fromDate, earliestDate)) {
+      setPastWindowDays((prev) => prev + MATCH_LIST_WIDEN_STEP_DAYS);
+    } else {
+      setEarlier({ view: viewKey, state: 'none' });
+    }
+  }, [earlier, viewKey, linkIncoming, loadedMatches, timeline.nextPastDayKey, fromDate, earliestDate]);
+
   // spec-fan-match-list-share-link D-1/D-3: the owned parameters that reproduce the screen, and the writer that keeps
   // the address equal to them on every filter, window step and reset (replace — never a new history entry).
   const viewSearch = useMemo(() => {
@@ -519,10 +563,6 @@ export default function MatchesPage(): JSX.Element {
       startOfDay(Date.now()),
     ).toString();
   }, [matches, selectedVenue, selectedLeagues, selectedTeams, timeline.earliestPastDay, daysForward, playerId]);
-  /** An incoming URL view is not on the screen yet: its rows are still loading, or this commit still shows the old one. */
-  const linkPending = () =>
-    applyVersion !== applyVersionRef.current ||
-    (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now())) !== null);
   useEffect(() => {
     if (viewSearch === null || linkPending()) return;
     syncedKeyRef.current = viewSearch;
@@ -561,6 +601,7 @@ export default function MatchesPage(): JSX.Element {
   const pageRef = useRef<HTMLDivElement>(null);
   /** Back to the default window: filters and every parameter but `from` / `to` stay. */
   const resetWindow = () => {
+    setEarlier(null);
     setDaysBack(0);
     setDaysForward(DEFAULT_DAYS_FORWARD);
     const next = new URLSearchParams(searchParams);
@@ -584,19 +625,20 @@ export default function MatchesPage(): JSX.Element {
   };
 
   /**
-   * One step further into the past. While the fetched window still holds an
-   * unrevealed day this only reveals it — the behaviour the page always had.
-   * Once the window is exhausted the FLOOR moves back too, so the archive stays
-   * walkable instead of ending wherever the first fetch happened to stop; the
-   * refetch brings the next slice of the archive and the extra `daysBack` step
-   * reveals its most recent day.
+   * One match day further into the past. A loaded day is only revealed. Without one the search above moves the FLOOR
+   * back step by step, so the archive stays walkable instead of ending wherever the first fetch happened to stop.
    */
-  const revealEarlier = useCallback(() => {
-    setDaysBack((prev) => prev + 1);
-    if (timeline.nextPastDayKey === null) {
-      setPastWindowDays((prev) => prev + MATCH_LIST_WIDEN_STEP_DAYS);
+  const revealEarlier = () => {
+    if (searchingEarlier) return;
+    if (timeline.nextPastDayKey !== null) {
+      setDaysBack((prev) => prev + 1);
+      return;
     }
-  }, [timeline.nextPastDayKey]);
+    // A remembered number of days can be higher than the days there are; the found day is the next one after those shown.
+    const today = startOfDay(Date.now());
+    setDaysBack(timeline.days.filter((day) => day.dayKey < today).length);
+    setEarlier({ view: viewKey, state: 'searching' });
+  };
 
   /** spec-fan-list-next-day D-1: at least the day the button names, however far it is, and at least seven days more. */
   const revealLater = () => {
@@ -1194,15 +1236,15 @@ export default function MatchesPage(): JSX.Element {
         >
           <Box>
             {/* Pull in / reveal previous past day button */}
-            {!playerMatches && canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate) && (
+            {!playerMatches && (searchingEarlier || canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate)) && (
               <Box
                 data-testid="match-list-pull-previous"
                 onClick={revealEarlier}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') revealEarlier();
-                }}
+                onKeyDown={pressOnKey(revealEarlier)}
+                aria-busy={searchingEarlier}
+                aria-disabled={searchingEarlier}
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1211,7 +1253,7 @@ export default function MatchesPage(): JSX.Element {
                   py: 1.25,
                   minHeight: 44,
                   mb: 1.5,
-                  cursor: 'pointer',
+                  cursor: searchingEarlier ? 'progress' : 'pointer',
                   userSelect: 'none',
                   borderRadius: '14px',
                   border: `1px dashed ${alpha(theme.palette.common.white, 0.2)}`,
@@ -1227,8 +1269,18 @@ export default function MatchesPage(): JSX.Element {
                   ...focusRing(theme),
                 }}
               >
-                <FhIcon name="expandLess" inline sx={{ fontSize: '1.1rem', color: 'primary.main' }} />
-                <span>Donačíst předchozí zápasy ({formatDayHeader(timeline.nextPastDayKey!)})</span>
+                {searchingEarlier ? (
+                  <CircularProgress size="1.1rem" />
+                ) : (
+                  <FhIcon name="expandLess" inline sx={{ fontSize: '1.1rem', color: 'primary.main' }} />
+                )}
+                <span>
+                  {searchingEarlier
+                    ? 'Načítám předchozí zápasy…'
+                    : timeline.nextPastDayKey === null
+                    ? 'Donačíst předchozí zápasy'
+                    : `Donačíst předchozí zápasy (${formatDayHeader(timeline.nextPastDayKey)})`}
+                </span>
               </Box>
             )}
 
@@ -1308,9 +1360,7 @@ export default function MatchesPage(): JSX.Element {
                 onClick={revealLater}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') revealLater();
-                }}
+                onKeyDown={pressOnKey(revealLater)}
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1354,6 +1404,17 @@ export default function MatchesPage(): JSX.Element {
       >
         <Alert severity="info" variant="filled" role="status" sx={{ width: '100%', fontWeight: 700 }}>
           Hráč z odkazu nebyl nalezen.
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={earlier?.state === 'none' && earlier.view === viewKey}
+        autoHideDuration={6000}
+        onClose={(_, reason) => reason !== 'clickaway' && setEarlier(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        sx={{ bottom: { xs: 72, sm: 80 } }}
+      >
+        <Alert severity="info" variant="filled" role="status" sx={{ width: '100%', fontWeight: 700 }}>
+          Starší zápasy už nejsou.
         </Alert>
       </Snackbar>
       <Snackbar
