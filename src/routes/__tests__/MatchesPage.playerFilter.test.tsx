@@ -150,12 +150,16 @@ describe('TEST-003 the season of a chosen player', () => {
   });
 
   it('one search for fast typing', async () => {
+    // The clock is the test's own: on a busy machine a real pause outlasts the delay of the search.
+    vi.useFakeTimers();
     openAt('');
     for (const value of ['vz', 'vzo', 'vzor']) {
       type(value);
-      await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+      await act(() => vi.advanceTimersByTimeAsync(60));
     }
-    await screen.findByTestId('player-filter-option', undefined, { timeout: 3000 });
+    expect(h.people).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByTestId('player-filter-option')).toBeTruthy();
     expect(h.people).toHaveBeenCalledTimes(2);
   });
 
