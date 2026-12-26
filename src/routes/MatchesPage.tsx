@@ -42,6 +42,7 @@ import type { PlayerEvent } from '../lib/adapters/playerMatches';
 import { isUuidShaped } from '../lib/matchReadId';
 import { fanMatchFilterFacts } from '../lib/matchListFilters';
 import {
+  addLocalDays,
   DEFAULT_DAYS_FORWARD,
   daysBackFromDay,
   daysBetween,
@@ -463,7 +464,7 @@ export default function MatchesPage(): JSX.Element {
 
     // Today and future days sorted chronologically — capped at max 1 week forward by default
     const allFutureKeys = [...byDay.keys()].filter((k) => k >= todayAnchor).sort((a, b) => a - b);
-    const futureCutoff = todayAnchor + daysForward * 86_400_000;
+    const futureCutoff = addLocalDays(todayAnchor, daysForward); // a calendar day, as `to` in the address
     let revealedFuture = allFutureKeys.filter((k) => k <= futureCutoff);
     let nextFutureDayKey = allFutureKeys.find((k) => k > futureCutoff) ?? null;
 
@@ -596,6 +597,13 @@ export default function MatchesPage(): JSX.Element {
       setPastWindowDays((prev) => prev + MATCH_LIST_WIDEN_STEP_DAYS);
     }
   }, [timeline.nextPastDayKey]);
+
+  /** spec-fan-list-next-day D-1: at least the day the button names, however far it is, and at least seven days more. */
+  const revealLater = () => {
+    const nextDay = timeline.nextFutureDayKey;
+    if (nextDay === null) return;
+    setDaysForward((prev) => Math.max(prev + 7, daysBetween(startOfDay(Date.now()), nextDay)));
+  };
 
   // spec-fan-list-return-position D-3: once, in the first commit that shows the whole view, and at once — a delayed
   // scroll was cancelled by the commit that applied the days of the address.
@@ -1297,11 +1305,11 @@ export default function MatchesPage(): JSX.Element {
             {timeline.nextFutureDayKey !== null && (
               <Box
                 data-testid="match-list-pull-next"
-                onClick={() => setDaysForward((prev) => prev + 7)}
+                onClick={revealLater}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') setDaysForward((prev) => prev + 7);
+                  if (e.key === 'Enter' || e.key === ' ') revealLater();
                 }}
                 sx={{
                   display: 'flex',
