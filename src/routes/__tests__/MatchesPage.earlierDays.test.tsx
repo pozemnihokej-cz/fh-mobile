@@ -314,6 +314,14 @@ describe('TEST-004 (Spec-AC-04): nothing older', () => {
   });
 });
 
+/** Newest first, as the adapter gives it; the oldest match is 300 days back. */
+const SEASON = {
+  id: PLAYER, name: 'Hráč', seasonStart: null, seasonEnd: null,
+  matches: ['2026-12-12', '2026-03-01'].map((day) => ({
+    matchId: `s-${day}`, date: new Date(`${day}T15:00:00`).getTime(), status: 'completed', hasTimeline: true, events: [],
+  })),
+};
+
 describe('TEST-005 (Spec-AC-05): an interrupted search leaves the new view alone', () => {
   /** A search under way: one window has arrived without an older day, the next one is on its way. */
   function searchUnderWay(query = '?from=2026-12-12') {
@@ -371,16 +379,35 @@ describe('TEST-005 (Spec-AC-05): an interrupted search leaves the new view alone
   });
 
   it('by a picked player whose season is known: it waits for all its rows', () => {
-    player.season = {
-      id: PLAYER, name: 'Hráč', seasonStart: null, seasonEnd: null,
-      matches: ['2026-03-01', '2026-12-12'].map((day) => ({ matchId: `s-${day}`, date: row(day, 'x').date, events: [] })),
-    };
+    player.season = SEASON;
     searchUnderWay();
     fireEvent.click(screen.getByText('hráč'));
     expect(shown()).toEqual([]);
     land();
     expect(shown()).toEqual(['2026-12-12', '2026-03-01']);
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('a removed player: the rows of the longer season do not stand in for the default window', () => {
+    convex.late = true;
+    player.season = SEASON;
+    openAt(`?player=${PLAYER}`);
+    land();
+    land();
+    expect(floorsAsked()).toEqual([300]);
+    expect(shown()).toEqual(['2026-12-12', '2026-03-01']);
+    fireEvent.click(screen.getByText('hráč'));
+    expect(shown()).toEqual([]);
+    land();
+    expect(floorsAsked()).toEqual([300, 30]);
+    expect(shown()).toEqual(FUTURE);
+  });
+
+  it('a window whose rows have not arrived is not remembered, so a failed one is not asked for again', () => {
+    searchUnderWay();
+    expect(stored().pastWindowDays).toBe(210);
+    land();
+    expect(stored().pastWindowDays).toBe(390);
   });
 
   it('by an incoming link, which waits for its own rows', async () => {

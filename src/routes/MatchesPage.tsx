@@ -250,11 +250,13 @@ export default function MatchesPage(): JSX.Element {
   const linkIncoming = linkPending();
 
   // spec-fan-list-earlier-days D-3: the query is undefined for every new floor. The rows loaded last stay on the screen
-  // meanwhile, unless they belong to another view: another tenant, a player's season, a link waiting for its own rows.
-  const lastLoadedRef = useRef<{ tenantId: string | null; rows: typeof loadedMatches } | null>(null);
-  if (loadedMatches !== undefined) lastLoadedRef.current = { tenantId, rows: loadedMatches };
-  const keepLastLoaded = lastLoadedRef.current?.tenantId === tenantId && !playerScoped && !linkIncoming;
-  const matches = loadedMatches ?? (keepLastLoaded ? lastLoadedRef.current?.rows : undefined);
+  // while a wider window loads, unless they belong to another view: another tenant, a player's season, a link waiting for
+  // its own rows.
+  const lastLoadedRef = useRef<{ tenantId: string | null; fromDate: number; rows: typeof loadedMatches } | null>(null);
+  if (loadedMatches !== undefined) lastLoadedRef.current = { tenantId, fromDate, rows: loadedMatches };
+  const last = lastLoadedRef.current;
+  const keepLastLoaded = last?.tenantId === tenantId && last.fromDate >= fromDate && !playerScoped && !linkIncoming;
+  const matches = loadedMatches ?? (keepLastLoaded ? last.rows : undefined);
 
   /** The tenant's oldest mirrored match — decides whether another step back
    *  into the past can still yield anything. */
@@ -339,7 +341,9 @@ export default function MatchesPage(): JSX.Element {
     setPlayerNotFound(true);
   }, [player.status, urlKey, searchParams, applyVersion]);
 
-  // Persist pagination & filter state to session storage
+  // Persist pagination & filter state to session storage. A window counts once its rows are there: one that failed to
+  // load must not be asked for again by the retry.
+  const windowLoaded = loadedMatches !== undefined;
   useEffect(() => {
     try {
       const currentRaw = sessionStorage.getItem(sessionKey);
@@ -356,13 +360,13 @@ export default function MatchesPage(): JSX.Element {
           playerId,
           daysBack,
           daysForward,
-          pastWindowDays,
+          ...(windowLoaded && { pastWindowDays }),
         }),
       );
     } catch {
       // sessionStorage unavailable
     }
-  }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, playerId, daysBack, daysForward, pastWindowDays]);
+  }, [sessionKey, selectedVenue, selectedLeagues, selectedTeams, playerId, daysBack, daysForward, pastWindowDays, windowLoaded]);
 
   // Reset revealed past and future days when any filter is deliberately changed by the user
   useEffect(() => {
