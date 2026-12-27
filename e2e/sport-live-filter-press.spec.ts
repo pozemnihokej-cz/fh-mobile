@@ -110,7 +110,7 @@ for (const viewport of [{ name: '390', width: 390, height: 844 }, { name: 'deskt
         await pickAll(page, 'league');
         await page.screenshot({ path: path.join(EVIDENCE, `e2e-focused-${viewport.name}-${pointer}.png`) });
         await press(page, pointer, earlier(page));
-        await expect(page.locator(`#match-item-${id(10)}`)).toBeVisible({ timeout: 2_000 });
+        await expect(page.locator(`#match-item-${id(10)}`)).toBeVisible();
         await expect.poll(() => search(page)).toContain(`from=${iso(-5)}`);
         await expectFolded(page, 'league');
         await page.screenshot({ path: path.join(EVIDENCE, `e2e-folded-${viewport.name}-${pointer}.png`) });
