@@ -48,6 +48,7 @@ import {
   DEFAULT_DAYS_FORWARD,
   daysBackFromDay,
   daysBetween,
+  isMatchListViewResolved,
   matchListOwnedKey,
   parseLocalDay,
   readMatchListView,
@@ -250,6 +251,49 @@ export default function MatchesPage(): JSX.Element {
     (urlKey !== syncedKeyRef.current && readMatchListView(searchParams, startOfDay(Date.now())) !== null);
   const linkIncoming = linkPending();
 
+  /** The tenant's oldest mirrored match — decides whether another step back
+   *  into the past can still yield anything. */
+  const earliestDate = useQuery(
+    api.functions.matches.earliestDate,
+    tenantId ? { tenantId } : 'skip',
+  );
+
+  // spec-fan-link-keeps-filter D-1: a linked venue, competition or team that the loaded rows do not name is looked up in
+  // older ones, one window step after another, while the window of the list stays. `lookupFrom` is the floor asked for.
+  const [lookup, setLookup] = useState<{ tenantId: string | null; fromDate: number } | null>(null);
+  const lookupFrom =
+    linkIncoming && lookup?.tenantId === tenantId && lookup.fromDate < fromDate ? lookup.fromDate : null;
+  // Without a lookup these are the arguments of the list itself: one subscription, which the client shares.
+  const olderMatches = useQuery(
+    api.functions.matches.list,
+    tenantId ? { tenantId, fromDate: lookupFrom ?? fromDate } : 'skip',
+  );
+  // D-3: the rows that name the values of a link — the loaded ones first, then the older ones from the newest.
+  const linkRows = useMemo(() => {
+    const older = [...((olderMatches ?? []) as MatchCardData[])].sort((a, b) => b.date - a.date);
+    return [...((loadedMatches ?? []) as MatchCardData[]), ...older].filter((m) => m.status !== 'cancelled');
+  }, [loadedMatches, olderMatches]);
+  const waitingLink = linkIncoming ? readMatchListView(searchParams, startOfDay(Date.now())) : null;
+  const waitingFrom = waitingLink?.from ? parseLocalDay(waitingLink.from) : null;
+  // D-2: true until every value is found or nothing older exists. The season of a linked player and the rows since `from`
+  // come first (the effect that applies the link asks for them); they may name the values.
+  const linkSearching =
+    waitingLink !== null &&
+    loadedMatches !== undefined &&
+    player.status !== 'loading' &&
+    (player.status === 'unknown' || (waitingLink.player ?? null) === playerId) &&
+    (waitingFrom === null || daysBetween(waitingFrom, todayAnchor) <= pastWindowDays) &&
+    !isMatchListViewResolved(waitingLink, linkRows) &&
+    (earliestDate === undefined ||
+      (lookupFrom !== null && olderMatches === undefined) ||
+      canRevealEarlier(null, lookupFrom ?? fromDate, earliestDate));
+  useEffect(() => {
+    if (!linkIncoming) setLookup(null);
+    else if (linkSearching && earliestDate !== undefined && (lookupFrom === null || olderMatches !== undefined)) {
+      setLookup({ tenantId, fromDate: matchListFromDate(lookupFrom ?? fromDate, MATCH_LIST_WIDEN_STEP_DAYS) });
+    }
+  }, [linkIncoming, linkSearching, earliestDate, lookupFrom, olderMatches, tenantId, fromDate]);
+
   // spec-fan-list-earlier-days D-3: the query is undefined for every new floor. The rows loaded last stay on the screen
   // while a wider window loads, unless they belong to another view: another tenant, a player's season, a link waiting for
   // its own rows.
@@ -257,14 +301,7 @@ export default function MatchesPage(): JSX.Element {
   if (loadedMatches !== undefined) lastLoadedRef.current = { tenantId, fromDate, rows: loadedMatches };
   const last = lastLoadedRef.current;
   const keepLastLoaded = last?.tenantId === tenantId && last.fromDate >= fromDate && !playerScoped && !linkIncoming;
-  const matches = loadedMatches ?? (keepLastLoaded ? last.rows : undefined);
-
-  /** The tenant's oldest mirrored match — decides whether another step back
-   *  into the past can still yield anything. */
-  const earliestDate = useQuery(
-    api.functions.matches.earliestDate,
-    tenantId ? { tenantId } : 'skip',
-  );
+  const matches = linkSearching ? undefined : loadedMatches ?? (keepLastLoaded ? last.rows : undefined);
 
   // Independent filtering & pagination state — initialized from saved session if available
   const [selectedVenue, setSelectedVenue] = useState<string>(sessionFilters?.selectedVenue ?? 'all');
@@ -289,8 +326,9 @@ export default function MatchesPage(): JSX.Element {
   // filters does not also wipe the restored date window.
   const prevFilterRef = useRef({ selectedVenue, selectedLeagues, selectedTeams, playerId });
 
-  // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded.
-  useEffect(() => {
+  // spec-fan-match-list-share-link D-3: apply a URL view once the rows it names have loaded; before the browser paints
+  // them, so the list never flashes without its filters.
+  useLayoutEffect(() => {
     if (!matches || urlKey === syncedKeyRef.current) return;
     const today = startOfDay(Date.now());
     const link = readMatchListView(searchParams, today);
@@ -308,7 +346,7 @@ export default function MatchesPage(): JSX.Element {
       return;
     }
     const rows = (matches as MatchCardData[]).filter((m) => m.status !== 'cancelled');
-    const filters = resolveMatchListView(link, rows);
+    const filters = resolveMatchListView(link, linkRows);
     let restoredBack = 0;
     if (fromDay !== null) {
       const multi = { venue: filters.venue, leagues: filters.leagues, teams: filters.teams };
@@ -333,7 +371,16 @@ export default function MatchesPage(): JSX.Element {
     syncedKeyRef.current = urlKey;
     applyVersionRef.current += 1;
     setApplyVersion(applyVersionRef.current);
-  }, [urlKey, searchParams, matches, pastWindowDays, player.status, playerId]);
+  }, [urlKey, searchParams, matches, linkRows, pastWindowDays, player.status, playerId]);
+
+  /** spec-fan-link-keeps-filter D-4: a filter the reader chooses while a link is looked up wins over that link. */
+  const endLookup = () => {
+    if (linkSearching) {
+      syncedKeyRef.current = urlKey;
+      applyVersionRef.current += 1;
+      setApplyVersion(applyVersionRef.current);
+    }
+  };
 
   // D-7: a player this tenant does not have (a link, or an older session) leads to the list without a player — once
   // the rest of the link has been applied, so the address is not read again.
@@ -443,8 +490,12 @@ export default function MatchesPage(): JSX.Element {
       if (nearbyNames.has(v)) continue;
       opts.push({ id: v, label: v });
     }
+    // spec-fan-link-keeps-filter D-5: the field shows the venue that filters, also when no loaded match has it.
+    if (selectedVenue !== 'all' && !opts.some((o) => o.id === selectedVenue)) {
+      opts.push({ id: selectedVenue, label: selectedVenue });
+    }
     return opts;
-  }, [availableVenues, nearbyVenues, geoStatus]);
+  }, [availableVenues, nearbyVenues, geoStatus, selectedVenue]);
 
   // Filter matches by selected venue, league, and team independently (shared module, see above).
   const filteredMatches = useMemo(() => {
@@ -715,6 +766,7 @@ export default function MatchesPage(): JSX.Element {
       : `${matchId}?player=${playerId}&event=${event.at}`;
 
   const clearFilters = () => {
+    endLookup();
     setSelectedVenue('all');
     setSelectedLeagues([]);
     setSelectedTeams([]);
@@ -844,6 +896,7 @@ export default function MatchesPage(): JSX.Element {
                 isOptionEqualToValue={(opt, val) => opt.id === val.id}
                 value={venueOptions.find((o) => o.id === selectedVenue) ?? venueOptions[0]}
                 onChange={(_, newVal) => {
+                  endLookup();
                   setSelectedVenue(newVal ? newVal.id : 'all');
                 }}
                 disableClearable={selectedVenue === 'all'}
@@ -930,6 +983,7 @@ export default function MatchesPage(): JSX.Element {
                 value={selectedLeagues}
                 onChange={(_, values) => {
                   // spec-sport-live-multi-select-filters: picking adds a value; the "all" entry clears the group.
+                  endLookup();
                   setSelectedLeagues(nextSelection(values, ALL_LEAGUES_LABEL));
                 }}
                 disableClearable={selectedLeagues.length === 0}
@@ -1011,6 +1065,7 @@ export default function MatchesPage(): JSX.Element {
                 value={selectedTeams}
                 onChange={(_, values) => {
                   // spec-sport-live-multi-select-filters: picking adds a value; the "all" entry clears the group.
+                  endLookup();
                   setSelectedTeams(nextSelection(values, ALL_TEAMS_LABEL));
                 }}
                 disableClearable={selectedTeams.length === 0}
@@ -1094,6 +1149,7 @@ export default function MatchesPage(): JSX.Element {
                       }
                 }
                 onChange={(next) => {
+                  endLookup();
                   setPickedPlayer(next);
                   setPlayerId(next?.id ?? null);
                 }}
@@ -1120,7 +1176,10 @@ export default function MatchesPage(): JSX.Element {
                   }
                   label={`Poblíž: ${nv.name}`}
                   size="small"
-                  onClick={() => setSelectedVenue(selectedVenue === nv.name ? 'all' : nv.name)}
+                  onClick={() => {
+                    endLookup();
+                    setSelectedVenue(selectedVenue === nv.name ? 'all' : nv.name);
+                  }}
                   sx={{
                     fontWeight: 800,
                     fontSize: '0.75rem',

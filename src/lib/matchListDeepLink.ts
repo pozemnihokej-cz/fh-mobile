@@ -4,7 +4,8 @@
  *
  * `/<slug>/matches?venue=<venueId>` / `?league=<leagueId>` (stable ids). Only a match without an id is linked by its
  * display name, `?venueName=` / `?leagueName=`. The list still filters by display name, so a deep link is resolved
- * against the loaded rows into the option name; anything not among them resolves to "all".
+ * against rows into the option name; anything not among them resolves to "all". What the loaded rows do not name, the
+ * page looks up in older ones first (spec-fan-link-keeps-filter).
  *
  * spec-fan-match-list-share-link (CHANGE-408) — the same contract covers the whole view: any number of competitions
  * (`league` / `leagueName`, repeated) and teams (`team` / `teamName`, repeated), and the visible date window as local
@@ -258,6 +259,20 @@ function indexRows(rows: readonly MatchListRow[]) {
   return index;
 }
 
+type NameIndex = ReturnType<typeof indexRows>['venue'];
+/** The name a linked value has in the indexed rows, or undefined when no row names it. */
+const nameOf = (value: MatchListLinkValue, group: NameIndex): string | undefined =>
+  value.id !== undefined ? group.byId.get(value.id) : value.name && group.names.has(value.name) ? value.name : undefined;
+const linkedVenue = (link: MatchListViewLink): MatchListLinkValue[] =>
+  link.venueId ? [{ id: link.venueId }] : link.venueName ? [{ name: link.venueName }] : [];
+
+/** Whether the rows name every venue, competition and team of the link, so that resolving it drops nothing. */
+export function isMatchListViewResolved(link: MatchListViewLink, rows: readonly MatchListRow[]): boolean {
+  const index = indexRows(rows);
+  const named = (values: MatchListLinkValue[], group: NameIndex) => values.every((value) => nameOf(value, group));
+  return named(linkedVenue(link), index.venue) && named(link.leagues, index.league) && named(link.teams, index.team);
+}
+
 /**
  * Filters a link selects over the loaded rows. Ids resolve to the name the list filters by; a name counts only when
  * it is one of the options; anything else is dropped, so an unknown value means "all". Every filter the link does
@@ -265,19 +280,16 @@ function indexRows(rows: readonly MatchListRow[]) {
  */
 export function resolveMatchListView(link: MatchListViewLink, rows: readonly MatchListRow[]): MatchListViewFilters {
   const index = indexRows(rows);
-  const resolveOne = (value: MatchListLinkValue, group: (typeof index)['venue']) =>
-    value.id !== undefined ? group.byId.get(value.id) : value.name && group.names.has(value.name) ? value.name : undefined;
-  const resolveAll = (values: MatchListLinkValue[], group: (typeof index)['venue']) => {
+  const resolveAll = (values: MatchListLinkValue[], group: NameIndex) => {
     const out: string[] = [];
     for (const value of values) {
-      const name = resolveOne(value, group);
+      const name = nameOf(value, group);
       if (name && !out.includes(name)) out.push(name);
     }
     return out;
   };
-  const venueValue = link.venueId ? { id: link.venueId } : link.venueName ? { name: link.venueName } : null;
   return {
-    venue: (venueValue && resolveOne(venueValue, index.venue)) || 'all',
+    venue: resolveAll(linkedVenue(link), index.venue)[0] ?? 'all',
     leagues: resolveAll(link.leagues, index.league),
     teams: resolveAll(link.teams, index.team),
   };
