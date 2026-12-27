@@ -20,6 +20,8 @@ const convex = vi.hoisted(() => ({
   floors: [] as number[],
   answered: new Set<number>(),
   late: false,
+  /** The query of the tenant's oldest match has not been answered. */
+  earliestPending: false,
   subscribers: new Set<() => void>(),
 }));
 const tenant = vi.hoisted(() => ({ tenantId: 'tenant-1', slug: 'e2e-test', tenantName: 'E2E Test Tenant' }));
@@ -43,6 +45,7 @@ vi.mock('convex/react', async () => {
         case 'functions/venues:list':
           return NO_VENUES;
         case 'functions/matches:earliestDate':
+          if (convex.earliestPending) return undefined;
           return convex.rows.length > 0 ? Math.min(...convex.rows.map((r) => r.date)) : null;
         default:
           return undefined;
@@ -86,7 +89,7 @@ afterAll(() => {
 });
 
 /** A match is named by its day. */
-function row(day: string, league: string, leagueId = `l-${league}`) {
+function row(day: string, league: string, leagueId = `l-${league}`, location = 'Hostivař') {
   const date = new Date(`${day}T15:00:00`).getTime();
   return {
     _id: day,
@@ -95,8 +98,8 @@ function row(day: string, league: string, leagueId = `l-${league}`) {
     status: date < Date.now() ? 'completed' : 'scheduled',
     homeTeamName: `Domácí ${day}`,
     awayTeamName: `Hosté ${day}`,
-    location: 'Hostivař',
-    venueId: 'v-hos',
+    location,
+    venueId: `v-${location}`,
     leagueId,
     leagueName: league,
   };
@@ -160,7 +163,7 @@ beforeEach(() => {
   sessionStorage.clear();
   tenant.tenantId = 'tenant-1';
   player.season = null;
-  Object.assign(convex, { rows: archive(), floors: [], late: false });
+  Object.assign(convex, { rows: archive(), floors: [], late: false, earliestPending: false });
   convex.answered.clear();
   answers.clear();
   Element.prototype.scrollIntoView = vi.fn();
@@ -463,5 +466,165 @@ describe('TEST-006 (Spec-AC-06): one key press is one press, and Space does not 
     expect(shown()).toHaveLength(2);
     keyDown({ key });
     expect(shown()).toHaveLength(3);
+  });
+});
+
+describe('spec-fan-filter-press TEST-004, TEST-005: no loaded match passes the filters', () => {
+  const IN_PERIOD = 'V načteném období nejsou pro zvolené filtry žádné zápasy.';
+  const NONE = 'Pro zvolenou kombinaci filtrů se nekonají žádné zápasy.';
+  const COMBINATION = '?venue=v-Kbely&league=l-Dorost';
+  /** Both values are offered by the loaded rows, a match with both is in the third window only. */
+  const combinationRows = () => [
+    row('2025-05-01', 'Extraliga'),
+    row('2026-03-01', 'Dorost', undefined, 'Kbely'), // 300 days back
+    row('2026-12-28', 'Dorost'),
+    row('2026-12-29', 'Extraliga', undefined, 'Kbely'),
+  ];
+  const pickVenue = (venue: string) => {
+    fireEvent.mouseDown(screen.getByLabelText('Filtrovat podle hřiště'));
+    fireEvent.click(screen.getByRole('option', { name: venue }));
+  };
+
+  it('TEST-004 choices made on the page, their session and their link all offer the older match, and one press shows it', () => {
+    convex.rows = combinationRows();
+    openAt();
+    pickVenue('Kbely');
+    pick('Dorost');
+    for (const session of [null, true, false]) {
+      if (session !== null) reopen({ session });
+      expect(search()).toBe(COMBINATION);
+      expect(shown()).toEqual([]);
+      expect(screen.getByText(IN_PERIOD)).toBeTruthy();
+      expect(earlier()!.textContent).toBe(LABEL);
+    }
+    press();
+    expect(shown()).toEqual(['2026-03-01']);
+    expect(screen.queryByText('Žádné zápasy')).toBeNull();
+    expect(search()).toBe(`${COMBINATION}&from=2026-03-01`);
+    expect(floorsAsked()).toEqual(FLOORS.slice(0, 3));
+  });
+
+  it('TEST-004 a session alone, on an address without parameters', () => {
+    convex.rows = combinationRows();
+    sessionStorage.setItem(
+      'fh.matches.tenant-1.state',
+      JSON.stringify({ selectedVenue: 'Kbely', selectedLeagues: ['Dorost'], pastWindowDays: 30 }),
+    );
+    openAt();
+    press();
+    expect(shown()).toEqual(['2026-03-01']);
+  });
+
+  it('TEST-004 a competition only the season of a removed player had', () => {
+    convex.rows = [row('2026-03-01', 'Dorost'), row('2026-12-28', 'Extraliga')];
+    player.season = SEASON;
+    openAt();
+    fireEvent.click(screen.getByText('hráč'));
+    pick('Dorost');
+    expect(shown()).toEqual(['2026-03-01']);
+    fireEvent.click(screen.getByText('hráč'));
+    expect(shown()).toEqual([]);
+    expect(screen.getByText(IN_PERIOD)).toBeTruthy();
+    press();
+    expect(shown()).toEqual(['2026-03-01']);
+  });
+
+  it('TEST-004 without a filter, between two seasons', () => {
+    convex.rows = [row('2026-03-01', 'Dorost')];
+    openAt();
+    expect(screen.getByText('V načteném období nejsou žádné zápasy.')).toBeTruthy();
+    press();
+    expect(shown()).toEqual(['2026-03-01']);
+  });
+
+  it('TEST-004 while it searches the same text and button stay; a changed filter ends the search', () => {
+    convex.rows = combinationRows();
+    convex.late = true;
+    openAt(COMBINATION);
+    land();
+    const [text, button] = [screen.getByText(IN_PERIOD), earlier()!];
+    press();
+    for (const asked of [2, 3]) {
+      expect(floorsAsked()).toEqual(FLOORS.slice(0, asked));
+      expect(screen.getByText(IN_PERIOD)).toBe(text);
+      expect(earlier()).toBe(button);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      expect(button.textContent).toBe('Načítám předchozí zápasy…');
+      press();
+      if (asked === 2) land();
+    }
+    fireEvent.click(screen.getByText('Zrušit filtry'));
+    land();
+    expect(shown()).toEqual(['2026-12-28', '2026-12-29']);
+    expect(floorsAsked()).toEqual(FLOORS.slice(0, 3));
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('TEST-004 the button keeps its place and the focus when the older match comes', () => {
+    convex.rows = combinationRows();
+    openAt(COMBINATION);
+    const button = earlier()!;
+    button.focus();
+    fireEvent.keyDown(button, { key: 'Enter' });
+    expect(shown()).toEqual(['2026-03-01']);
+    expect(earlier()).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('TEST-005 nothing older: the notice, no button, and only now the text that there is none', () => {
+    convex.rows = combinationRows().filter((r) => r.date !== row('2026-03-01', '').date);
+    convex.late = true;
+    openAt(COMBINATION);
+    land();
+    press();
+    for (let i = 0; i < 4; i++) {
+      expect(screen.queryByText(NONE)).toBeNull(); // the last window is still on its way
+      land();
+    }
+    expect(floorsAsked()).toEqual(FLOORS);
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(earlier()).toBeNull();
+    expect(screen.getByText(NONE)).toBeTruthy();
+    expect(search()).toBe(COMBINATION);
+  });
+
+  it('TEST-005 the age of the oldest match is not known yet: no button, and no claim that there is none', () => {
+    convex.rows = combinationRows();
+    convex.earliestPending = true;
+    openAt(COMBINATION);
+    expect(earlier()).toBeNull();
+    expect(screen.getByText(IN_PERIOD)).toBeTruthy();
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  it('TEST-005 a tenant without older matches keeps its texts', () => {
+    openWithout('2026-12-28');
+    expect(screen.getByText(NONE)).toBeTruthy();
+    cleanup();
+    sessionStorage.clear();
+    openWithout(null);
+    expect(screen.getByText('Zatím nejsou naplánovány žádné zápasy.')).toBeTruthy();
+    expect(earlier()).toBeNull();
+  });
+  /** One coming match, or none at all. */
+  function openWithout(day: string | null) {
+    answers.clear();
+    convex.rows = day ? [row(day, 'Dorost'), row(day, 'Extraliga', undefined, 'Kbely')] : [];
+    openAt(day ? COMBINATION : '');
+    expect(earlier()).toBeNull();
+    expect(shown()).toEqual([]);
+  }
+
+  it("TEST-005 a player's season keeps its texts and has no button", () => {
+    convex.rows = combinationRows();
+    player.season = { ...SEASON, matches: [] };
+    openAt(`?player=${PLAYER}`);
+    expect(screen.getByText('Hráč v této sezoně není na soupisce žádného zápasu.')).toBeTruthy();
+    expect(earlier()).toBeNull();
+    cleanup();
+    player.season = SEASON;
+    openAt(`?player=${PLAYER}&venue=v-Hostiva%C5%99`);
+    expect(screen.getByText(NONE)).toBeTruthy();
+    expect(earlier()).toBeNull();
   });
 });

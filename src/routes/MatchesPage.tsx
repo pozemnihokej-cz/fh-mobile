@@ -33,6 +33,7 @@ import { MatchCard, type MatchCardData } from '../components/MatchCard';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { useTenantContext } from './TenantContext';
 import { useFanPreferences } from '../lib/useFanPreferences';
+import { useFoldingChips } from '../hooks/useFoldingChips';
 import { useNearestVenue } from '../hooks/useNearestVenue';
 import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
 import { useBroadcastStarts, usePlayerSeason } from '../hooks/usePlayerSeason';
@@ -273,6 +274,8 @@ export default function MatchesPage(): JSX.Element {
   const [selectedTeams, setSelectedTeams] = useState<string[]>(() =>
     restoreSelection(sessionFilters?.selectedTeams, sessionFilters?.selectedTeam),
   );
+  const leagueChips = useFoldingChips();
+  const teamChips = useFoldingChips();
   const isFiltered =
     selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0 || playerId !== null;
   const [daysBack, setDaysBack] = useState<number>(sessionFilters?.daysBack ?? 0);
@@ -644,6 +647,13 @@ export default function MatchesPage(): JSX.Element {
     setEarlier({ view: viewKey, state: 'searching' });
   };
 
+  const offerEarlier =
+    !playerMatches && (searchingEarlier || canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate));
+  // spec-fan-filter-press D-2/D-3: the empty list keeps the button above it. While older matches exist, or may exist, its
+  // text speaks of the loaded period only. A found day replaces it in one step, when the day itself is shown.
+  const olderPossible = offerEarlier || (!playerMatches && earliestDate === undefined);
+  const listEmpty = timeline.days.length === 0 && (timeline.totalCount === 0 || searchingEarlier);
+
   /** spec-fan-list-next-day D-1: at least the day the button names, however far it is, and at least seven days more. */
   const revealLater = () => {
     const nextDay = timeline.nextFutureDayKey;
@@ -915,7 +925,7 @@ export default function MatchesPage(): JSX.Element {
                 size="small"
                 multiple
                 filterSelectedOptions
-                limitTags={3}
+                {...leagueChips}
                 options={[ALL_LEAGUES_LABEL, ...availableLeagues]}
                 value={selectedLeagues}
                 onChange={(_, values) => {
@@ -923,21 +933,6 @@ export default function MatchesPage(): JSX.Element {
                   setSelectedLeagues(nextSelection(values, ALL_LEAGUES_LABEL));
                 }}
                 disableClearable={selectedLeagues.length === 0}
-                renderTags={(values, getTagProps) =>
-                  values.map((value, index) => {
-                    const { key, ...tagProps } = getTagProps({ index });
-                    return (
-                      <Chip
-                        key={key}
-                        {...tagProps}
-                        data-testid="filter-selection-chip"
-                        label={value}
-                        size="small"
-                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
-                      />
-                    );
-                  })
-                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -1011,7 +1006,7 @@ export default function MatchesPage(): JSX.Element {
                 size="small"
                 multiple
                 filterSelectedOptions
-                limitTags={3}
+                {...teamChips}
                 options={[ALL_TEAMS_LABEL, ...availableTeams]}
                 value={selectedTeams}
                 onChange={(_, values) => {
@@ -1019,21 +1014,6 @@ export default function MatchesPage(): JSX.Element {
                   setSelectedTeams(nextSelection(values, ALL_TEAMS_LABEL));
                 }}
                 disableClearable={selectedTeams.length === 0}
-                renderTags={(values, getTagProps) =>
-                  values.map((value, index) => {
-                    const { key, ...tagProps } = getTagProps({ index });
-                    return (
-                      <Chip
-                        key={key}
-                        {...tagProps}
-                        data-testid="filter-selection-chip"
-                        label={value}
-                        size="small"
-                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
-                      />
-                    );
-                  })
-                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -1201,7 +1181,6 @@ export default function MatchesPage(): JSX.Element {
 
         <AsyncBoundary
           loading={matches === undefined || player.status === 'loading'}
-          isEmpty={timeline.totalCount === 0}
           skeleton={
             <Grid container spacing={1.5} alignItems="stretch">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -1224,23 +1203,10 @@ export default function MatchesPage(): JSX.Element {
               ))}
             </Grid>
           }
-          empty={
-            <EmptyState
-              icon={<FhIcon name="hockey" sx={{ fontSize: 44 }} />}
-              title="Žádné zápasy"
-              description={
-                playerSeason?.matches.length === 0
-                  ? 'Hráč v této sezoně není na soupisce žádného zápasu.'
-                  : isFiltered
-                  ? 'Pro zvolenou kombinaci filtrů se nekonají žádné zápasy.'
-                  : 'Zatím nejsou naplánovány žádné zápasy.'
-              }
-            />
-          }
         >
           <Box>
             {/* Pull in / reveal previous past day button */}
-            {!playerMatches && (searchingEarlier || canRevealEarlier(timeline.nextPastDayKey, fromDate, earliestDate)) && (
+            {offerEarlier && (
               <Box
                 data-testid="match-list-pull-previous"
                 onClick={revealEarlier}
@@ -1286,6 +1252,22 @@ export default function MatchesPage(): JSX.Element {
                     : `Donačíst předchozí zápasy (${formatDayHeader(timeline.nextPastDayKey)})`}
                 </span>
               </Box>
+            )}
+
+            {listEmpty && (
+              <EmptyState
+                icon={<FhIcon name="hockey" sx={{ fontSize: 44 }} />}
+                title="Žádné zápasy"
+                description={
+                  playerSeason?.matches.length === 0
+                    ? 'Hráč v této sezoně není na soupisce žádného zápasu.'
+                    : olderPossible
+                    ? `V načteném období nejsou ${isFiltered ? 'pro zvolené filtry ' : ''}žádné zápasy.`
+                    : isFiltered
+                    ? 'Pro zvolenou kombinaci filtrů se nekonají žádné zápasy.'
+                    : 'Zatím nejsou naplánovány žádné zápasy.'
+                }
+              />
             )}
 
             {/* Timeline days */}
