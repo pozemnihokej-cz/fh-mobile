@@ -18,7 +18,7 @@ const convex = vi.hoisted(() => ({
   rows: [] as { date: number }[],
   /** Every floor the page asked for, in order, also again; two subscriptions to one floor are one question. */
   floors: [] as number[],
-  live: [] as number[],
+  live: [] as string[],
   answered: new Set<number>(),
   late: false,
   /** The query of the tenant's oldest match has not been answered. */
@@ -38,13 +38,14 @@ vi.mock('convex/react', async () => {
         convex.subscribers.add(rerender);
         return () => void convex.subscribers.delete(rerender);
       }, []);
-      const floor = (args as { fromDate?: number })?.fromDate;
+      const { tenantId, fromDate: floor } = args as { tenantId?: string; fromDate?: number };
       useEffect(() => {
         if (floor === undefined) return;
-        if (!convex.live.includes(floor)) convex.floors.push(floor);
-        convex.live.push(floor);
-        return () => void convex.live.splice(convex.live.indexOf(floor), 1);
-      }, [floor]);
+        const key = `${tenantId}:${floor}`;
+        if (!convex.live.includes(key)) convex.floors.push(floor);
+        convex.live.push(key);
+        return () => void convex.live.splice(convex.live.indexOf(key), 1);
+      }, [tenantId, floor]);
       if (args === 'skip') return undefined;
       switch (getFunctionName(ref as never)) {
         case 'functions/matches:list':
@@ -309,6 +310,19 @@ describe('TEST-001 (Spec-AC-01): a link keeps a value only older matches have', 
     expect(floorsAsked()).toEqual([]);
   });
 
+  it('a link inside the app loads the season of its player and the days since `from` first', async () => {
+    for (const link of [`?league=l-Dorost&player=${PLAYER}`, '?league=l-Dorost&from=2026-03-01']) {
+      convex.floors = [];
+      openAt('');
+      await act(() => router.navigate(`/e2e-test/matches${link}`));
+      expect(shown()).toContain('2026-03-01');
+      expect(search()).toBe(link);
+      expect(floorsAsked()).toEqual([30, 300]);
+      cleanup();
+      sessionStorage.clear();
+    }
+  });
+
   it('a link inside the app with a player and a competition of older matches', async () => {
     openAt('');
     await act(() => router.navigate(`/e2e-test/matches?player=${PLAYER}&leagueName=Veteráni`));
@@ -478,8 +492,7 @@ describe('TEST-004 (Spec-AC-04): what happens meanwhile', () => {
     convex.floors = [];
     convex.answered.clear();
     redraw();
-    convex.floors = [];
-    convex.floors.push(midnight(TODAY) - 30 * 86_400_000);
+    expect(floorsAsked()).toEqual([30]);
     expectWaiting();
     land();
     expectWaiting();
@@ -514,6 +527,23 @@ describe('TEST-004 (Spec-AC-04): what happens meanwhile', () => {
     land();
     expect(search()).toBe('');
     expect(venueField()).toBe(ALL_VENUES);
+  });
+
+  it.each([
+    ['venue', () => pick('Filtrovat podle hřiště', ALL_VENUES), '?league=l-Extraliga&teamName=Slavia'],
+    ['competition', () => fireEvent.click(screen.getAllByTestId('CancelIcon')[0]), '?venue=v-Hostivař&teamName=Slavia'],
+    ['team', () => fireEvent.click(screen.getAllByTestId('CancelIcon')[1]), '?venue=v-Hostivař&league=l-Extraliga'],
+  ])('a %s removed beside a link opened in the app wins', async (_, remove, address) => {
+    convex.late = true;
+    openAt('?venue=v-Hostivař&league=l-Extraliga&teamName=Slavia');
+    land();
+    await act(() => router.navigate('/e2e-test/matches?venue=v-Kbely'));
+    expectWaiting();
+    remove();
+    land();
+    land();
+    expect(shown()).toEqual(['2026-12-28']);
+    expect(search()).toBe(address);
   });
 
   it('"Aktuálně" removes the days of the link and keeps its filter', () => {

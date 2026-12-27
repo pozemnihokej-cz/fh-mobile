@@ -274,11 +274,15 @@ export default function MatchesPage(): JSX.Element {
     return [...((loadedMatches ?? []) as MatchCardData[]), ...older].filter((m) => m.status !== 'cancelled');
   }, [loadedMatches, olderMatches]);
   const waitingLink = linkIncoming ? readMatchListView(searchParams, startOfDay(Date.now())) : null;
-  // D-2: true until every value is found or nothing older exists. The season of a linked player loads first.
+  const waitingFrom = waitingLink?.from ? parseLocalDay(waitingLink.from) : null;
+  // D-2: true until every value is found or nothing older exists. The season of a linked player and the rows since `from`
+  // come first (the effect that applies the link asks for them); they may name the values.
   const linkSearching =
     waitingLink !== null &&
     loadedMatches !== undefined &&
     player.status !== 'loading' &&
+    (player.status === 'unknown' || (waitingLink.player ?? null) === playerId) &&
+    (waitingFrom === null || daysBetween(waitingFrom, todayAnchor) <= pastWindowDays) &&
     !isMatchListViewResolved(waitingLink, linkRows) &&
     (earliestDate === undefined ||
       (lookupFrom !== null && olderMatches === undefined) ||

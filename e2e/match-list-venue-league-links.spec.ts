@@ -112,7 +112,8 @@ test.describe('PRD-072 venue / competition links and Maps', () => {
   });
 
   test('an unknown venue falls back to the unfiltered list', async ({ page }) => {
-    await installConvexReplay(page, { list: LIST });
+    // The value is dropped only once it is known that nothing older can have it (spec-fan-link-keeps-filter).
+    await installConvexReplay(page, { list: LIST, earliestDate: Math.min(...LIST.map((m) => m.date)) });
     await page.goto(`/${E2E_TEST_SLUG}/matches?venue=not-in-this-tenant`);
     await expect(page.getByText('Kbely Domácí', { exact: true })).toBeVisible({ timeout: 15_000 });
     expect(await visibleHomeTeams(page)).toEqual(['Eden Domácí', 'Kbely Domácí', 'Eden Dorost']);
