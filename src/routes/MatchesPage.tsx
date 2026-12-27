@@ -33,10 +33,10 @@ import { MatchCard, type MatchCardData } from '../components/MatchCard';
 import { AsyncBoundary } from '../components/AsyncBoundary';
 import { useTenantContext } from './TenantContext';
 import { useFanPreferences } from '../lib/useFanPreferences';
+import { useFoldingChips } from '../hooks/useFoldingChips';
 import { useNearestVenue } from '../hooks/useNearestVenue';
 import { useMatchStreamBadges } from '../hooks/useMatchStreamBadges';
 import { useBroadcastStarts, usePlayerSeason } from '../hooks/usePlayerSeason';
-import { useTagLimit } from '../hooks/useTagLimit';
 import { PlayerFilter } from '../components/PlayerFilter';
 import { PlayerMatchEvents, PlayerSummary } from '../components/PlayerEvents';
 import { playableSecond } from '../lib/playerSeason';
@@ -274,8 +274,8 @@ export default function MatchesPage(): JSX.Element {
   const [selectedTeams, setSelectedTeams] = useState<string[]>(() =>
     restoreSelection(sessionFilters?.selectedTeams, sessionFilters?.selectedTeam),
   );
-  const leagueTags = useTagLimit();
-  const teamTags = useTagLimit();
+  const leagueChips = useFoldingChips();
+  const teamChips = useFoldingChips();
   const isFiltered =
     selectedVenue !== 'all' || selectedLeagues.length > 0 || selectedTeams.length > 0 || playerId !== null;
   const [daysBack, setDaysBack] = useState<number>(sessionFilters?.daysBack ?? 0);
@@ -925,7 +925,7 @@ export default function MatchesPage(): JSX.Element {
                 size="small"
                 multiple
                 filterSelectedOptions
-                {...leagueTags}
+                {...leagueChips}
                 options={[ALL_LEAGUES_LABEL, ...availableLeagues]}
                 value={selectedLeagues}
                 onChange={(_, values) => {
@@ -933,21 +933,6 @@ export default function MatchesPage(): JSX.Element {
                   setSelectedLeagues(nextSelection(values, ALL_LEAGUES_LABEL));
                 }}
                 disableClearable={selectedLeagues.length === 0}
-                renderTags={(values, getTagProps) =>
-                  values.map((value, index) => {
-                    const { key, ...tagProps } = getTagProps({ index });
-                    return (
-                      <Chip
-                        key={key}
-                        {...tagProps}
-                        data-testid="filter-selection-chip"
-                        label={value}
-                        size="small"
-                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
-                      />
-                    );
-                  })
-                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -1021,7 +1006,7 @@ export default function MatchesPage(): JSX.Element {
                 size="small"
                 multiple
                 filterSelectedOptions
-                {...teamTags}
+                {...teamChips}
                 options={[ALL_TEAMS_LABEL, ...availableTeams]}
                 value={selectedTeams}
                 onChange={(_, values) => {
@@ -1029,21 +1014,6 @@ export default function MatchesPage(): JSX.Element {
                   setSelectedTeams(nextSelection(values, ALL_TEAMS_LABEL));
                 }}
                 disableClearable={selectedTeams.length === 0}
-                renderTags={(values, getTagProps) =>
-                  values.map((value, index) => {
-                    const { key, ...tagProps } = getTagProps({ index });
-                    return (
-                      <Chip
-                        key={key}
-                        {...tagProps}
-                        data-testid="filter-selection-chip"
-                        label={value}
-                        size="small"
-                        sx={{ height: 22, fontSize: '0.75rem', fontWeight: 700, maxWidth: 160 }}
-                      />
-                    );
-                  })
-                }
                 renderInput={(params) => (
                   <TextField
                     {...params}

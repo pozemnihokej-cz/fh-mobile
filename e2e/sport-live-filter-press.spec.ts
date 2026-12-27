@@ -124,7 +124,7 @@ for (const viewport of [{ name: '390', width: 390, height: 844 }, { name: 'deskt
         await card.scrollIntoViewIfNeeded();
         const box = (await card.boundingBox())!;
         await pressAt(page, pointer, { x: box.x + box.width / 2, y: box.y + box.height - 8 });
-        await expect(page).toHaveURL(new RegExp(`/matches/${id(20)}`), { timeout: 2_000 });
+        await expect(page).toHaveURL(new RegExp(`/matches/${id(20)}`));
       });
 
       test('TEST-002 the field folds after a press that opens nothing, and at once after Tab', async ({ page }) => {
@@ -165,6 +165,13 @@ for (const viewport of [{ name: '390', width: 390, height: 844 }, { name: 'deskt
           await expect(chips(page, 'league')).toHaveCount(5);
         }
         await expect(page.locator(`#match-item-${id(10)}`)).toHaveCount(0);
+        // The keyboard leads from the text to a choice; the press after it works and folds the field as well.
+        await input(page, 'league').focus();
+        await page.keyboard.press('ArrowLeft');
+        await expect(chips(page, 'league').last()).toBeFocused();
+        await press(page, pointer, earlier(page));
+        await expect(page.locator(`#match-item-${id(10)}`)).toBeVisible();
+        await expectFolded(page, 'league');
         await input(page, 'league').focus();
         await expect(chips(page, 'league')).toHaveCount(5);
         await page.keyboard.press('Tab');

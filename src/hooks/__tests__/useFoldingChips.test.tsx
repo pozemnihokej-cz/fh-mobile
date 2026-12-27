@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Autocomplete, TextField } from '@mui/material';
-import { useTagLimit } from '../useTagLimit';
+import { useFoldingChips } from '../useFoldingChips';
 
 function Field() {
   return (
@@ -13,7 +13,7 @@ function Field() {
       multiple
       options={[]}
       value={['a', 'b', 'c', 'd', 'e']}
-      {...useTagLimit()}
+      {...useFoldingChips()}
       renderInput={(params) => <TextField {...params} />}
     />
   );
@@ -83,5 +83,24 @@ describe('TEST-003 (Spec-AC-03): the field folds when the press is over', () => 
     fireEvent.mouseUp(document.body);
     settle();
     expect(folded()).toBe(true);
+  });
+
+  it('also when the focus was on a choice, reached by a key', () => {
+    fireEvent.keyDown(input(), { key: 'ArrowLeft' });
+    expect(document.activeElement?.textContent).toBe('e');
+    expect(chips()).toBe(5);
+    fireEvent.mouseDown(document.body, { buttons: 1 });
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(chips()).toBe(5);
+    fireEvent.mouseUp(document.body);
+    settle();
+    expect(folded()).toBe(true);
+  });
+
+  it('a press inside the field leaves it open', () => {
+    fireEvent.mouseDown(input());
+    fireEvent.mouseUp(input());
+    settle();
+    expect(chips()).toBe(5);
   });
 });
