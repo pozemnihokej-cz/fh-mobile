@@ -1,4 +1,4 @@
-import { foldSearchText } from '@fh/schema';
+import { foldSearchText, searchLevels, type SearchLevel } from '@fh/schema';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isUuidShaped } from '../matchReadId';
 import { unwrap } from './supabaseRead';
@@ -92,12 +92,29 @@ export function nameWords(value: string): string[] {
   return foldName(value).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
-/** A Postgres regular expression for "a word starts with `word`", in any case and with any diacritics. */
-export function wordStartPattern(word: string): string {
-  const letters = [...foldName(word)].map((ch) => {
-    const variants = VARIANTS[ch];
-    return variants ? `[${ch}${variants}${ch.toUpperCase()}${variants.toUpperCase()}]` : ch;
-  });
+/** The words of a query or a name as written, in the order of `nameWords`. */
+function wordsAsTyped(value: string): string[] {
+  return value.normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/**
+ * A Postgres regular expression for "a word starts with `word`". Without a level in any case and with any diacritics (the
+ * reader matches without case); on a stricter level of the search it spells out what each letter stands for, case included.
+ */
+export function wordStartPattern(word: string, level?: Pick<SearchLevel, 'accents' | 'capitals'>): string {
+  const letters = level?.accents
+    ? [...word.normalize('NFC')].map((typed) => {
+        const lower = typed.toLowerCase();
+        const forms = BASE.has(lower) ? lower : lower + (VARIANTS[lower] ?? '');
+        // İ and ẞ have no small letter that leads back to them.
+        const upper = forms.toUpperCase() + (lower === 'i' ? 'İ' : lower === 'ß' ? 'ẞ' : '');
+        if ([...lower].length > 1 || forms === upper) return typed;
+        return level.capitals && typed !== lower ? `[${upper}]` : `[${forms}${upper}]`;
+      })
+    : [...foldName(word)].map((ch) => {
+        const variants = VARIANTS[ch];
+        return variants ? `[${ch}${variants}${ch.toUpperCase()}${variants.toUpperCase()}]` : ch;
+      });
   return `(^|[^[:alnum:]])${letters.join('')}`;
 }
 
@@ -116,19 +133,41 @@ export interface PlayerSearchResult {
   more: boolean;
 }
 
-/** People of this tenant whose name holds every typed word at a word start, players of the season first. */
+/**
+ * People of this tenant whose name holds every typed word at a word start, players of the season first. A typed accent or
+ * capital counts as long as somebody of the tenant has it (the shared search rule): each level is asked in turn, because
+ * the reads are cut and the tenant is known only at the end. A text of small letters without accents has one level.
+ */
 export async function searchPlayers(client: PlayerReadClient, tenantId: string, query: string): Promise<PlayerSearchResult> {
-  const words = nameWords(query.slice(0, 64));
-  if (words.join('').length < PLAYER_SEARCH_MIN_LETTERS) return { options: [], more: false };
+  const typed = query.slice(0, 64);
+  if (nameWords(typed).join('').length < PLAYER_SEARCH_MIN_LETTERS) return { options: [], more: false };
+  const levels = searchLevels(wordsAsTyped(typed).join(' '));
+  for (const level of levels.slice(0, -1)) {
+    const result = await searchPlayersOnLevel(client, tenantId, typed, level);
+    if (result.options.length > 0) return result;
+  }
+  return searchPlayersOnLevel(client, tenantId, typed, levels[levels.length - 1]);
+}
+
+async function searchPlayersOnLevel(client: PlayerReadClient, tenantId: string, typed: string, level: SearchLevel): Promise<PlayerSearchResult> {
+  const words = nameWords(typed);
+  const asTyped = wordsAsTyped(typed);
+  const holdsAll = (name: string) => {
+    if (!nameMatches(name, words)) return false;
+    const own = level.accents ? wordsAsTyped(name) : [];
+    return !level.accents || asTyped.every((word) => own.some((w) => level.holds(w, word, true)));
+  };
 
   // The longest word narrows the read; the others are checked here, so their order and column do not matter.
   // Its first letters are enough, and keep the address of the request short.
-  const pattern = wordStartPattern([...words].sort((a, b) => b.length - a.length)[0].slice(0, 20));
+  const longest = [...(level.accents ? asTyped : words)].sort((a, b) => b.length - a.length)[0].slice(0, 20);
+  const pattern = wordStartPattern(longest, level);
+  const operator = level.accents ? 'match' : 'imatch';
   type Row = { id: string; first_name: string | null; last_name: string | null };
   const [byLast, byFirst] = await Promise.all([
-    client.from('persons_public').select('id,first_name,last_name').filter('last_name', 'imatch', pattern)
+    client.from('persons_public').select('id,first_name,last_name').filter('last_name', operator, pattern)
       .order('last_name').order('first_name').order('id').limit(NAME_READ_LIMIT),
-    client.from('persons_public').select('id,first_name,last_name').filter('first_name', 'imatch', pattern)
+    client.from('persons_public').select('id,first_name,last_name').filter('first_name', operator, pattern)
       .order('last_name').order('first_name').order('id').limit(NAME_READ_LIMIT),
   ]);
   const reads = [unwrap<Row[]>(byLast), unwrap<Row[]>(byFirst)];
@@ -137,7 +176,7 @@ export async function searchPlayers(client: PlayerReadClient, tenantId: string, 
   const found = new Map<string, string>();
   for (const row of reads.flat()) {
     const name = fullName(row.first_name, row.last_name);
-    if (!found.has(row.id) && nameMatches(name, words)) found.set(row.id, name);
+    if (!found.has(row.id) && holdsAll(name)) found.set(row.id, name);
   }
   if (found.size === 0) return { options: [], more: cut };
 

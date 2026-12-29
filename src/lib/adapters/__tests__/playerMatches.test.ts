@@ -1,5 +1,5 @@
 /** spec-fan-match-list-player-filter TEST-001 (Spec-AC-01) — the player search and the season / broadcast readers. */
-import { foldSearchText } from '@fh/schema';
+import { foldSearchText, searchLevels } from '@fh/schema';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchBroadcastStarts,
@@ -17,14 +17,18 @@ type Person = { id: string; first_name: string; last_name: string };
 /** persons_public answered by the real pattern, the RPC by `rows`. */
 function client(people: Person[], rpc: (args: Record<string, unknown>) => unknown) {
   const reads: Array<{ column: string; limit: number }> = [];
+  const operators: string[] = [];
   const rpcSpy = vi.fn((_name: string, args: Record<string, unknown>) => Promise.resolve(rpc(args)));
   const from = () => {
     let column = '';
     let pattern = '';
+    let operator = '';
     const q = {
       select: () => q,
       filter: (c: string, op: string, p: string) => {
-        expect(op).toBe('imatch');
+        expect(['match', 'imatch']).toContain(op);
+        operators.push(op);
+        operator = op;
         column = c;
         pattern = p;
         return q;
@@ -32,13 +36,13 @@ function client(people: Person[], rpc: (args: Record<string, unknown>) => unknow
       order: () => q,
       limit: (n: number) => {
         reads.push({ column, limit: n });
-        const re = new RegExp(pattern.replace('[^[:alnum:]]', '[^\\p{L}\\p{N}]'), 'iu');
+        const re = new RegExp(pattern.replace('[^[:alnum:]]', '[^\\p{L}\\p{N}]'), operator === 'match' ? 'u' : 'iu');
         return Promise.resolve({ data: people.filter((p) => re.test(p[column as 'last_name'])).slice(0, n), error: null });
       },
     };
     return q;
   };
-  return { client: { from, rpc: rpcSpy } as unknown as PlayerReadClient, reads, rpcSpy };
+  return { client: { from, rpc: rpcSpy } as unknown as PlayerReadClient, reads, operators, rpcSpy };
 }
 const person = (id: string, last_name: string, first_name: string): Person => ({ id, first_name, last_name });
 const inSeason = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -70,6 +74,68 @@ describe('name search', () => {
     ['.*', []],
     ['(dvorak[', ['Dvořák Tomáš', 'Dvořáková Eva']],
   ])('%s', async (query, expected) => expect((await names(query)).sort()).toEqual([...expected].sort()));
+
+  // spec-search-precision-accents-capitals TEST-010
+  describe('a typed accent or capital', () => {
+    const ALES = [
+      person('a', 'Aleš', 'Jan'), person('b', 'Ales', 'Jan'), person('c', 'Alešová', 'Eva'), person('d', 'Zálesí', 'Ivo'), person('e', 'Malešický', 'Aleš'),
+    ];
+    const search = async (people: Person[], query: string, rpc = allInSeason) => {
+      const { client: c, operators } = client(people, rpc);
+      const result = await searchPlayers(c, T, query);
+      return { ids: result.options.map((o) => o.id).sort(), more: result.more, operators };
+    };
+
+    it.each([
+      ['ales', ['a', 'b', 'c', 'e']],
+      ['aleš', ['a', 'c', 'e']],
+      ['Aleš', ['a', 'c', 'e']],
+      ['Ales', ['a', 'b', 'c', 'e']],
+      ['ALEŠ', ['a', 'c', 'e']],
+      ['aleš jan', ['a']],
+      ['jan Ales', ['a', 'b']],
+      ['Ján Aleš', ['a', 'b']],
+      ['Žalesí', ['d']],
+      ['ales\u030C', ['a', 'c', 'e']],
+      ['ales\u030Cova', ['c']],
+    ])('%s', async (query, expected) => expect((await search(ALES, query)).ids).toEqual(expected));
+
+    it('asks for one level only, unless the text has a stricter one', async () => {
+      expect((await search(ALES, 'ales')).operators).toEqual(['imatch', 'imatch']);
+      expect((await search(ALES, 'aleš')).operators).toEqual(['match', 'match']);
+      expect((await search(ALES, 'ALEŠ')).operators).toEqual(['match', 'match', 'match', 'match']);
+      expect((await search(ALES, 'Ález')).operators).toEqual(['match', 'match', 'match', 'match', 'imatch', 'imatch']);
+    });
+
+    it('chooses the level among the people of the tenant', async () => {
+      const only = (id: string) => (args: Record<string, unknown>) => ({ data: (args.p_person_ids as string[]).filter((p) => p === id).map((p) => inSeason(p)), error: null });
+      expect((await search(ALES, 'Aleš', only('b'))).ids).toEqual(['b']);
+      expect((await search(ALES, 'Aleš', only('nobody'))).ids).toEqual([]);
+    });
+
+    it('is not lost behind the limit of the reads', async () => {
+      const many = Array.from({ length: 250 }, (_, i) => person(`p${i}`, `Rada${String(i).padStart(3, '0')}`, 'Jan'));
+      const result = await search([...many, person('x', 'Řáda', 'Jan')], 'řáda');
+      expect(result).toMatchObject({ ids: ['x'], more: false });
+    });
+
+    it('a pattern is never stricter than the comparison of the level', () => {
+      const letters = [...Array.from({ length: 0x24f - 0x41 + 1 }, (_, i) => 0x41 + i), ...Array.from({ length: 0x1ef9 - 0x1e00 + 1 }, (_, i) => 0x1e00 + i)]
+        .map((c) => String.fromCodePoint(c)).filter((c) => /^\p{L}$/u.test(c) && !/\p{Lt}/u.test(c) && c !== 'Ǆ' && c !== 'Ǉ' && c !== 'Ǌ' && c !== 'Ǳ');
+      const missed: string[] = [];
+      for (const typed of letters) for (const level of searchLevels(typed).slice(0, -1)) {
+        const pattern = new RegExp(wordStartPattern(typed, level).replace('[^[:alnum:]]', '[^\\p{L}\\p{N}]'), 'u');
+        for (const stored of letters) if (foldName(stored) === foldName(typed) && level.holds(stored, typed, true) && !pattern.test(stored)) missed.push(`${typed} ${stored}`);
+      }
+      expect(missed).toEqual([]);
+    });
+
+    it('the pattern spells out what each letter stands for', () => {
+      expect(wordStartPattern('Řd1', { accents: true, capitals: true })).toBe('(^|[^[:alnum:]])[Ř][dðďđDÐĎĐ]1');
+      expect(wordStartPattern('Dř', { accents: true, capitals: true })).toBe('(^|[^[:alnum:]])[DÐĎĐ][řŘ]');
+      expect(wordStartPattern('Dř', { accents: true, capitals: false })).toBe('(^|[^[:alnum:]])[dðďđDÐĎĐ][řŘ]');
+    });
+  });
 
   it('reads nothing under two letters', async () => {
     const { client: c, reads, rpcSpy } = client(PEOPLE, allInSeason);
