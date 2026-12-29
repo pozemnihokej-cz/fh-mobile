@@ -1,11 +1,12 @@
-import { unwrap, type SupabaseLike } from './supabaseRead';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { unwrap } from './supabaseRead';
 import { toImageUrl } from '../runtimeUrls';
 import { IMAGE_SIZE } from '@fh/runtime-urls';
 
 /**
- * PRD-055 Phase 2 — Search adapter. Fans search across the already-anon
- * `clubs` / `teams` tables and the fan-safe `persons_public` view (migration
- * 00195). Person search reads persons_public ONLY — never the PII base table.
+ * PRD-055 Phase 2 — Search adapter. The fan search asks `search_public` (migration 00330), which reads, as the
+ * caller, the already-anon `clubs` / `teams` tables and the fan-safe `persons_public` view (migration 00195), never
+ * the PII base table. One function because PostgREST filters cannot ignore diacritics.
  */
 
 export interface SearchClubRow {
@@ -90,55 +91,28 @@ export function toSearchResults(
 }
 
 /**
- * Sanitize a raw fan query before it is interpolated into PostgREST
- * `.or()` / `.ilike()` filter strings. PostgREST treats `,` `(` `)` `.` `:` as
- * filter-grammar separators and `*` `%` `_` as `ilike` wildcards; `"` and `\`
- * quote/escape values. A raw query carrying any of these could break or re-shape
- * the `.or()` filter (e.g. inject an extra comma-separated term). We keep only
- * letters/digits/whitespace/diacritics, collapse the stripped runs to a single
- * space, and cap the length so a single term stays bounded.
+ * Clean a raw fan query: `,` `(` `)` `.` `:` `*` `%` `_` `"` and `\` become a space, runs of spaces one, and the length is
+ * capped (the database caps it too). They were significant in the PostgREST filters used before; the text is now
+ * compared literally, but `Novák, J.` must keep finding what it found.
  */
 export function sanitizeSearchQuery(raw: string): string {
   return raw
-    .replace(/[,().*:"\\%_]/g, ' ') // drop PostgREST filter + ilike metacharacters
+    .replace(/[,().*:"\\%_]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 64);
 }
 
-/** Run the multi-source search for a query string within a tenant. */
+/** Run the search of clubs, teams and people for a query string within a tenant. */
 export async function fetchSearch(
-  supabase: SupabaseLike,
+  supabase: Pick<SupabaseClient, 'rpc'>,
   tenantId: string,
   query: string,
 ): Promise<SearchResults> {
   const q = sanitizeSearchQuery(query);
   if (q.length < 2) return { clubs: [], teams: [], players: [], total: 0 };
-  const like = `%${q}%`;
-
-  const clubs = unwrap<SearchClubRow[]>(
-    await supabase
-      .from('clubs')
-      .select('id,official_name,short_name,marketing_name,logo_url')
-      .eq('tenant_id', tenantId)
-      .or(`official_name.ilike.${like},short_name.ilike.${like},marketing_name.ilike.${like}`)
-      .limit(10),
+  const { clubs, teams, persons } = unwrap<{ clubs: SearchClubRow[]; teams: SearchTeamRow[]; persons: SearchPersonRow[] }>(
+    await supabase.rpc('search_public', { p_tenant_id: tenantId, p_search: q }),
   );
-  const teams = unwrap<SearchTeamRow[]>(
-    await supabase
-      .from('teams')
-      .select('id,name,short_name,logo_url,club_id')
-      .eq('tenant_id', tenantId)
-      .or(`name.ilike.${like},short_name.ilike.${like}`)
-      .limit(10),
-  );
-  const persons = unwrap<SearchPersonRow[]>(
-    await supabase
-      .from('persons_public')
-      .select('id,first_name,last_name,position,jersey_number,photo_url')
-      .or(`first_name.ilike.${like},last_name.ilike.${like}`)
-      .limit(15),
-  );
-
   return toSearchResults(clubs, teams, persons);
 }
