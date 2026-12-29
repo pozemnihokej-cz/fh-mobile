@@ -1,3 +1,4 @@
+import { foldSearchText } from '@fh/schema';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isUuidShaped } from '../matchReadId';
 import { unwrap } from './supabaseRead';
@@ -70,11 +71,15 @@ export const PLAYER_SEARCH_LIMIT = 20;
 const NAME_READ_LIMIT = 200;
 const DETAIL_READ_LIMIT = 60;
 
-/** Letters that fold to one base letter: Czech, Slovak, German, Polish and the common neighbours. */
-const VARIANTS: Record<string, string> = {
-  a: 'áäàâãåăą', c: 'čćç', d: 'ďđ', e: 'éěëèêę', i: 'íïìî', l: 'ľĺł', n: 'ňńñ', o: 'óöôòõőø',
-  r: 'řŕ', s: 'šśş', t: 'ťţ', u: 'úůüùûű', y: 'ýÿ', z: 'žźż',
-};
+/**
+ * Base letter → its accented forms (á ä … → a), from the shared fold. Only one letter for one letter (not ß, æ), because
+ * the filter marks the typed part in the name by its length.
+ */
+const VARIANTS: Record<string, string> = {};
+for (const ch of [...Array.from({ length: 0x180 - 0xdf }, (_, i) => String.fromCodePoint(0xdf + i)), 'ș', 'ț']) {
+  const base = foldSearchText(ch);
+  if (base.length === 1 && base !== ch && ch === ch.toLowerCase()) VARIANTS[base] = (VARIANTS[base] ?? '') + ch;
+}
 const BASE = new Map(Object.entries(VARIANTS).flatMap(([base, list]) => [...list].map((ch) => [ch, base] as const)));
 
 /** Lower case without diacritics, letter for letter (same length as the composed input). */
@@ -117,7 +122,8 @@ export async function searchPlayers(client: PlayerReadClient, tenantId: string, 
   if (words.join('').length < PLAYER_SEARCH_MIN_LETTERS) return { options: [], more: false };
 
   // The longest word narrows the read; the others are checked here, so their order and column do not matter.
-  const pattern = wordStartPattern([...words].sort((a, b) => b.length - a.length)[0]);
+  // Its first letters are enough, and keep the address of the request short.
+  const pattern = wordStartPattern([...words].sort((a, b) => b.length - a.length)[0].slice(0, 20));
   type Row = { id: string; first_name: string | null; last_name: string | null };
   const [byLast, byFirst] = await Promise.all([
     client.from('persons_public').select('id,first_name,last_name').filter('last_name', 'imatch', pattern)

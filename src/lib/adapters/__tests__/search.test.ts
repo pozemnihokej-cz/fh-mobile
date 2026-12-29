@@ -40,35 +40,48 @@ describe('toSearchResults (rows → grouped results)', () => {
   });
 });
 
-describe('fetchSearch (multi-source read)', () => {
+describe('fetchSearch (search_public)', () => {
+  const empty = { clubs: [], teams: [], persons: [] };
+  const client = (data: unknown, error: { message: string } | null = null) => {
+    const rpc = vi.fn(async () => ({ data, error }));
+    return { rpc, from: vi.fn() };
+  };
+
   it('short-circuits queries under 2 chars without hitting the DB', async () => {
-    const from = vi.fn();
-    const out = await fetchSearch({ from } as never, 'T1', 'a');
-    expect(out.total).toBe(0);
-    expect(from).not.toHaveBeenCalled();
+    const c = client(empty);
+    expect((await fetchSearch(c as never, 'T1', 'a')).total).toBe(0);
+    expect((await fetchSearch(c as never, 'T1', ' %_ ')).total).toBe(0);
+    expect(c.rpc).not.toHaveBeenCalled();
   });
 
-  it('reads clubs/teams/persons_public and merges the results', async () => {
-    const tables: Record<string, unknown> = {
+  it('asks one function, which reads the public relations, and merges the results', async () => {
+    const c = client({
       clubs: [{ id: 'c1', official_name: 'Alpha', short_name: 'Alpha', marketing_name: null, logo_url: null }],
       teams: [{ id: 't1', name: 'Alpha A', short_name: null, logo_url: null, club_id: 'c1' }],
-      persons_public: [{ id: 'p1', first_name: 'Jan', last_name: 'Alpha', position: null, jersey_number: null, photo_url: null }],
-    };
-    const from = vi.fn((table: string) => {
-      const builder: Record<string, unknown> = {};
-      builder.select = () => builder;
-      builder.eq = () => builder;
-      builder.or = () => builder;
-      builder.limit = () => Promise.resolve({ data: tables[table], error: null });
-      return builder;
+      persons: [{ id: 'p1', first_name: 'Jan', last_name: 'Alpha', position: null, jersey_number: null, photo_url: null }],
     });
-    const out = await fetchSearch({ from } as never, 'T1', 'alpha');
+    const out = await fetchSearch(c as never, 'T1', ' Álpha ');
     expect(out.total).toBe(3);
-    expect(from).toHaveBeenCalledWith('persons_public');
+    expect(out.players[0]).toMatchObject({ kind: 'player', id: 'p1', title: 'Jan Alpha' });
+    // The text goes with its diacritics: the database ignores them on both sides.
+    expect(c.rpc.mock.calls).toEqual([['search_public', { p_tenant_id: 'T1', p_search: 'Álpha' }]]);
+    expect(c.from).not.toHaveBeenCalled();
+  });
+
+  it('sends a crafted query as plain, bounded text', async () => {
+    const c = client(empty);
+    await fetchSearch(c as never, 'T1', `x,first_name.ilike.*(secret)*${'a'.repeat(200)}`);
+    const { p_search } = (c.rpc.mock.calls as unknown as Array<[string, { p_search: string }]>)[0][1];
+    expect(p_search).not.toMatch(/[*():"\\,.%_]/);
+    expect(p_search.length).toBeLessThanOrEqual(64);
+  });
+
+  it('throws the error of the request', async () => {
+    await expect(fetchSearch(client(null, { message: 'boom' }) as never, 'T1', 'alpha')).rejects.toThrow('boom');
   });
 });
 
-describe('sanitizeSearchQuery (W3 — PostgREST filter hardening)', () => {
+describe('sanitizeSearchQuery (W3)', () => {
   it('strips PostgREST/ilike metacharacters but keeps letters/digits/spaces/diacritics', () => {
     expect(sanitizeSearchQuery('Nov,ák(x).ilike.*7_%"\\')).toBe('Nov ák x ilike 7');
     expect(sanitizeSearchQuery('  Jan   Novák  ')).toBe('Jan Novák');
@@ -77,38 +90,5 @@ describe('sanitizeSearchQuery (W3 — PostgREST filter hardening)', () => {
 
   it('caps the query length', () => {
     expect(sanitizeSearchQuery('a'.repeat(200)).length).toBe(64);
-  });
-});
-
-describe('fetchSearch (W3 — a crafted query cannot inject an extra .or() term)', () => {
-  it('sanitizes metacharacters before interpolating into .or()/.ilike filters', async () => {
-    const orCalls: string[] = [];
-    const from = vi.fn(() => {
-      const builder: Record<string, unknown> = {};
-      builder.select = () => builder;
-      builder.eq = () => builder;
-      builder.or = (arg: string) => {
-        orCalls.push(arg);
-        return builder;
-      };
-      builder.ilike = () => builder;
-      builder.limit = () => Promise.resolve({ data: [], error: null });
-      return builder;
-    });
-
-    // Crafted query trying to inject an extra comma-separated filter term.
-    const evil = 'x,first_name.ilike.*(secret)*';
-    await fetchSearch({ from } as never, 'T1', evil);
-
-    // The persons_public .or() is the last one built (clubs, teams, persons order).
-    const personsOr = orCalls[orCalls.length - 1];
-    // Exactly the two INTENDED terms (first_name, last_name) → one separating comma.
-    // An injected comma from the raw query would have produced 3+ segments.
-    expect(personsOr.split(',')).toHaveLength(2);
-    // No filter-grammar metacharacters from the user input survived into any filter
-    // value (`.` and `,` are legitimate grammar; `%` is the wildcard we add).
-    for (const arg of orCalls) {
-      expect(arg).not.toMatch(/[*():"\\]/);
-    }
   });
 });

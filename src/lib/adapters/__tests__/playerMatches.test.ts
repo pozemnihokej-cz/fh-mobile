@@ -1,4 +1,5 @@
 /** spec-fan-match-list-player-filter TEST-001 (Spec-AC-01) — the player search and the season / broadcast readers. */
+import { foldSearchText } from '@fh/schema';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchBroadcastStarts,
@@ -122,8 +123,17 @@ describe('name search', () => {
 
   it('folds letter for letter and quotes nothing but letters and digits', () => {
     expect(foldName('ŽLUŤOUČKÝ Kůň')).toBe('zlutoucky kun');
+    // spec-search-ignores-diacritics-everywhere: the shared fold wherever it gives one letter for one letter.
+    for (let cp = 0xc0; cp <= 0x17f; cp++) {
+      const letter = String.fromCodePoint(cp);
+      if (foldSearchText(letter).length === 1 && letter !== 'İ') expect(foldName(letter), letter).toBe(foldSearchText(letter));
+    }
+    expect(foldName('Łğėūđøș')).toBe('lgeudos');
+    // The pattern is for Postgres; its word boundary written for JavaScript.
+    const pattern = (word: string) => new RegExp(wordStartPattern(word).replace('[^[:alnum:]]', ' '), 'i');
+    for (const word of ['gokce', 'igdir', 'ığdır']) expect(pattern(word).test('GÖKÇE Iğdır'), word).toBe(true);
     expect(nameWords("  O'Brien-Šťastná ")).toEqual(['o', 'brien', 'stastna']);
-    expect(wordStartPattern('ř1')).toBe('(^|[^[:alnum:]])[rřŕRŘŔ]1');
+    expect(wordStartPattern('ř1')).toBe('(^|[^[:alnum:]])[rŕŗřRŔŖŘ]1');
   });
 });
 
