@@ -4,7 +4,7 @@ import { toImageUrl } from '../runtimeUrls';
 import { IMAGE_SIZE } from '@fh/runtime-urls';
 
 /**
- * PRD-055 Phase 2 — Search adapter. The fan search asks `search_public` (migration 00330), which reads, as the
+ * PRD-055 Phase 2 — Search adapter. The fan search asks `search_public` (migrations 00330 and 00331), which reads, as the
  * caller, the already-anon `clubs` / `teams` tables and the fan-safe `persons_public` view (migration 00195), never
  * the PII base table. One function because PostgREST filters cannot ignore diacritics.
  */

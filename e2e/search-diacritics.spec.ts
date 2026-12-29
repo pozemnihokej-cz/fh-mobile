@@ -1,6 +1,7 @@
 /**
  * spec-search-ignores-diacritics-everywhere TEST-009 (Spec-AC-08): the public search in the real fan app, not signed in,
- * against the real function of migration 00330 through PostgREST as anon.
+ * against the real function of migrations 00330 and 00331 through PostgREST as anon.
+ * spec-search-precision-accents-capitals TEST-012: a typed accent or capital counts as soon as a result has it.
  *
  * Throwaway stack only (own database, PostgREST, gateway and Vite on loopback; all people invented):
  *   bash scripts/person-role-access-scratch.sh test-e2e search-diacritics.spec.ts fh-mobile
@@ -11,11 +12,11 @@ import * as path from 'node:path';
 import { expect, test } from '@playwright/test';
 
 const gateway = process.env.PERSON_ACCESS_GATEWAY_URL!;
-const evidence = path.resolve(process.cwd(), '../../docs/ai/reports/search-ignores-diacritics-everywhere');
+const evidence = path.resolve(process.cwd(), '../../docs/ai/reports/search-precision-accents-capitals');
 
 test.skip(process.env.PERSON_ACCESS_SCRATCH !== '1', 'throwaway stack only: scripts/person-role-access-scratch.sh test-e2e search-diacritics.spec.ts fh-mobile');
 
-test('TEST-009 the fan search finds clubs, teams and players with and without diacritics', async ({ page, request }) => {
+test('TEST-009 the fan search finds clubs, teams and players without diacritics, a typed accent counts', async ({ page, request }) => {
   expect(new URL(gateway).hostname).toBe('127.0.0.1');
   const tenant = randomUUID(), club = randomUUID(), team = randomUUID();
   const slug = `e2e-test-${tenant}`;
@@ -52,13 +53,24 @@ test('TEST-009 the fan search finds clubs, teams and players with and without di
   await expect(input).toBeVisible({ timeout: 30_000 });
   const results = page.getByTestId('search-result');
 
-  for (const typed of ['zluta plzen', 'žlutá plzeň', 'ŽLUTÁ PLZEŇ']) {
+  for (const typed of ['žlutá plzeň', 'ŽLUTÁ PLZEŇ', 'Žlutá']) {
+    await input.fill(typed);
+    await expect(results, typed).toHaveText(['HC Žlutá Plzeň', 'Žlutá Plzeň muži']);
+    await input.fill('');
+    await expect(results).toHaveCount(0);
+  }
+  for (const typed of ['zluta plzen', 'žlúta plzen']) {
     await input.fill(typed);
     await expect(results, typed).toHaveText([/^HC (Žlutá Plzeň|Zluta Plzen)$/, /^HC (Žlutá Plzeň|Zluta Plzen)$/, 'Žlutá Plzeň muži']);
     await input.fill('');
     await expect(results).toHaveCount(0);
   }
-  for (const typed of [surname, surname.replace('Žluťoučký', 'zlutoucky'), surname.toUpperCase()]) {
+  for (const typed of [surname, surname.toUpperCase()]) {
+    await input.fill(typed);
+    await expect(results, typed).toHaveCount(1);
+    await expect(results, typed).toContainText('Řehoř');
+  }
+  for (const typed of [surname.replace('Žluťoučký', 'zlutoucky'), surname.replace('Žluťoučký', 'Zlútoucky')]) {
     await input.fill(typed);
     await expect(results, typed).toHaveCount(2);
     await expect(results.filter({ hasText: 'Skrytý' })).toHaveCount(0);
